@@ -81,6 +81,33 @@ def cardapio_mesa(request, slug, token):
     return render(request, "vitrine/cardapio.html", {"loja": loja, "dados": dados, "cor": loja.cor_primaria})
 
 
+@cache_control(no_store=True)
+def grupo(request, slug, token):
+    """Pedido em grupo: o cardápio de sempre, com a escolha de cada pessoa guardada no grupo."""
+    from apps.pedidos.models import PedidoGrupo
+
+    try:
+        loja = loja_publica(slug)
+    except Http404:
+        return render(request, "vitrine/indisponivel.html", status=404)
+    if not PedidoGrupo.objects.filter(loja=loja, token=token).exists():
+        return render(request, "vitrine/indisponivel.html", status=404)
+    dados = dados_cardapio(loja, request)
+    dados["grupo"] = {"token": token}
+    return render(request, "vitrine/cardapio.html", {"loja": loja, "dados": dados, "cor": loja.cor_primaria})
+
+
+@cache_control(no_store=True)
+def fiado(request, token):
+    """Extrato do fiado (link secreto que o cliente recebe no WhatsApp)."""
+    from apps.clientes.models import Cliente
+
+    c = Cliente.objects.ativos().select_related("loja").filter(fiado_token=token, anonimizado_em__isnull=True).first()
+    if c is None:
+        return render(request, "vitrine/indisponivel.html", status=404)
+    return render(request, "vitrine/fiado.html", {"loja": c.loja, "token": token, "cor": c.loja.cor_primaria})
+
+
 def app_cliente(request):
     """Página inicial e app do cliente (o APK "ApFood" abre /app/): restaurantes da região."""
     return render(request, "vitrine/app.html", {"cor": "#f26a0f"})

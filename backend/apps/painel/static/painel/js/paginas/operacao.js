@@ -5,7 +5,7 @@ import {
   aviso, barras, botaoAcao, centavos, confirmar, dataHora, dinheiro, erro, etiqueta, etiquetaStatus, h, hojeISO, hora, kpi, limpar, minutosDesde, modal, pedirTexto, reais, rotulo, tabela, trocar, uuid,
 } from "../ui.js";
 import { abrirPedido, cartaoDelivery, imprimirLinhas, imprimirPedido, itensTexto, mostrarCupom, pago, receber } from "./comum.js";
-import { aplicarPromocoes, carregarCardapio, montarItem, precoProduto } from "./pdv.js";
+import { aplicarPromocoes, carregarCardapio, montarItem, precoProduto, produtoSimples } from "./pdv.js";
 
 function atualizarAoVivo(fn, ms = 20000) {
   let fila = null;
@@ -337,7 +337,7 @@ async function abrirComanda(id, aoMudar) {
       const termo = busca.value.trim().toLowerCase();
       const prods = cardapio.cardapio.categorias.flatMap((x) => x.produtos).filter((p) => !termo || p.nome.toLowerCase().includes(termo));
       trocar(grade, prods.map((p) => h("button", { type: "button", class: "pdv-produto", disabled: p.esgotado, onclick: async () => {
-        const simples = !p.variacoes.length && !p.grupos.length && (cardapio.idx.categoriaDe[p.id]?.max_sabores || 1) < 2;
+        const simples = produtoSimples(cardapio.idx, p);
         const it = simples ? { produto_id: p.id, quantidade: 1, adicionais: [], sabores: [], observacao: "" } : await montarItem(cardapio.idx, p);
         if (!it) return;
         itens.push(it);
@@ -358,8 +358,7 @@ async function abrirComanda(id, aoMudar) {
         const p = await post("/api/pedidos/", {
           id: uuid(), canal: "MESA", tipo_atendimento: "CONSUMO_LOCAL", comanda: id,
           mesa: mesaNome.replace(/^Mesa\s*/i, "").slice(0, 10), nome_cliente: c.nome_cliente || "",
-          itens: itens.map((i) => ({ produto_id: i.produto_id, quantidade: i.quantidade, variacao_id: i.variacao_id || null,
-            sabores: i.sabores || [], adicionais: i.adicionais || [], observacao: i.observacao || "" })),
+          itens: itens.map(window.ApCarrinho.paraApi),
         });
         if (cozinha.checked) {
           await imprimirPedido(p.id, "cozinha").catch(erro);
@@ -676,7 +675,8 @@ function painelTurno(t, recarregar, meu) {
       kpi("Aberto desde", dataHora(t.aberto_em), r.operador),
       kpi("Troco inicial", dinheiro(t.valor_abertura_centavos)),
       kpi("Vendas", String(r.quantidade_vendas ?? 0), dinheiro(tot.VENDA || 0)),
-      kpi("Sangrias / suprimentos", `${dinheiro(tot.SANGRIA || 0)}`, `+ ${dinheiro(tot.SUPRIMENTO || 0)} suprimento`)),
+      kpi("Sangrias / suprimentos", `${dinheiro(tot.SANGRIA || 0)}`, `+ ${dinheiro(tot.SUPRIMENTO || 0)} suprimento`),
+      tot.RECEBIMENTO_FIADO ? kpi("Fiado recebido", dinheiro(tot.RECEBIMENTO_FIADO)) : null),
     r.esperado ? h("div", { class: "cartao" }, h("h2", null, "Esperado em caixa"),
       h("ul", { class: "lista-simples" }, Object.entries(r.esperado).map(([f, v]) => h("li", null, rotulo("FormaPagamento", f), h("span", { class: "num" }, dinheiro(v))))))
       : h("p", { class: "muted" }, "Conferência cega: os valores esperados aparecem depois do fechamento."),

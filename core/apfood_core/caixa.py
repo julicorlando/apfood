@@ -2,7 +2,7 @@
 
 Convenção do livro-razão (`MovimentacaoCaixa`): o valor é sempre POSITIVO e o
 sinal vem do tipo:
-    entrada -> VENDA, SUPRIMENTO
+    entrada -> VENDA, SUPRIMENTO, RECEBIMENTO_FIADO
     saída   -> SANGRIA, DESPESA, ESTORNO_VENDA
 
 Fundo de troco (abertura), suprimentos, sangrias e despesas mexem apenas na
@@ -18,7 +18,8 @@ from dataclasses import dataclass
 
 from .enums import FormaPagamento, TipoMovimentacaoCaixa
 
-ENTRADAS = frozenset({TipoMovimentacaoCaixa.VENDA, TipoMovimentacaoCaixa.SUPRIMENTO})
+ENTRADAS = frozenset({TipoMovimentacaoCaixa.VENDA, TipoMovimentacaoCaixa.SUPRIMENTO,
+                      TipoMovimentacaoCaixa.RECEBIMENTO_FIADO})
 SAIDAS = frozenset(
     {
         TipoMovimentacaoCaixa.SANGRIA,

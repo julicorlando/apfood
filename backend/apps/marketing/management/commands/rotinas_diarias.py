@@ -13,10 +13,13 @@ class Command(BaseCommand):
         total = {"reconquista": 0, "aniversario": 0}
         from apps.lojas import resumo_diario
 
-        total["resumo"] = 0
+        from apps.clientes import fiado
+
+        total["resumo"] = total["fiado"] = 0
         for loja in Loja.objects.filter(ativa=True, empresa__ativa=True).select_related("empresa"):
             if resumo_diario.rodar(loja):
                 total["resumo"] += 1
+            total["fiado"] += fiado.rodar(loja)
             if not (loja.reconquista_ativa or loja.aniversario_ativo):
                 continue
             r = reconquista.rodar(loja)

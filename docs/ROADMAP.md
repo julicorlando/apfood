@@ -44,6 +44,12 @@
 - Geocodificação (Google/Nominatim) para taxa por raio
 - Atualização automática do PDV com conferência de SHA-256
 
+## ✅ Diferenciais (dezembro de 2026)
+- Fiado, "Peça também", venda por quilo com balança, previsão de produção, pedido em grupo, convite para avaliar no Google
+- IBS e CBS na NFC-e e na NF-e (regime normal, Simples no DAS, Simples com regime regular e excesso de sublimite)
+
+Como usar: [NOVIDADES.md](NOVIDADES.md)
+
 ### Próximas melhorias
 - Painel web de retaguarda próprio (hoje: Django admin) e app do entregador
 - Programa de fidelidade/cashback e campanhas por WhatsApp

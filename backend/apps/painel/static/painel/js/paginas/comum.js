@@ -274,6 +274,35 @@ export async function imprimirPedido(pedidoId, tipo = "venda") {
 // ---------------------------------------------------------------- pagamento
 export const FORMAS_PDV = ["DINHEIRO", "PIX", "CARTAO_DEBITO", "CARTAO_CREDITO", "VOUCHER", "OUTRO"];
 
+/** Busca de cliente para o fiado, com o que ele ainda pode comprar. */
+function escolherDevedor(telefone) {
+  let escolhido = null, espera = null, pedido = 0;
+  const busca = h("input", { type: "search", placeholder: "Nome ou telefone do cliente", autocomplete: "off" });
+  const area = h("div", { class: "opcoes-lista" });
+  const pintar = (cs) => trocar(area, cs.length ? cs.slice(0, 8).map((c) => {
+    const b = h("button", { type: "button", class: `opcao ${escolhido === c.id ? "marcada" : ""}`, disabled: !c.liberado },
+      h("span", null, c.nome, h("small", { class: "muted", style: { display: "block" } }, c.telefone)),
+      h("span", { class: "muted" }, !c.liberado ? "não liberado" : c.vencido_centavos ? `vencido ${dinheiro(c.vencido_centavos)}` : `disponível ${dinheiro(c.disponivel_centavos)}`));
+    b.addEventListener("click", () => { escolhido = c.id; area.querySelectorAll(".opcao").forEach((x) => x.classList.toggle("marcada", x === b)); });
+    return b;
+  }) : h("p", { class: "muted" }, "Nenhum cliente encontrado. O gerente libera em Clientes e entrega → Fiado."));
+  const procurar = async (t) => {
+    const n = ++pedido;
+    const r = await get(`/api/fiado/?busca=${encodeURIComponent(t)}`);
+    if (n !== pedido) return;
+    escolhido = null;
+    if (telefone && r.clientes.length === 1 && r.clientes[0].liberado) escolhido = r.clientes[0].id;
+    pintar(r.clientes);
+  };
+  busca.addEventListener("input", () => {
+    clearTimeout(espera);
+    const t = busca.value.trim();
+    if (t.length >= 2) espera = setTimeout(() => procurar(t).catch(erro), 300);
+  });
+  if (telefone) { busca.value = telefone; procurar(telefone).catch(erro); }
+  return { el: h("div", { class: "campo", hidden: true }, h("span", null, "Quem vai ficar devendo?"), busca, area), valor: () => escolhido };
+}
+
 /** Abre o modal de pagamento. alvo = {tipo: "pedido"|"comanda", id, restante}. Resolve true quando quitado. */
 export function receber(alvo) {
   return new Promise((resolve) => {
@@ -285,15 +314,18 @@ export function receber(alvo) {
     const bandeira = h("input", { type: "text", placeholder: "Visa, Master, Elo…" });
     const blocoDinheiro = h("label", { class: "campo" }, h("span", null, "Recebido em dinheiro (para troco)"), recebido, troco);
     const blocoCartao = h("label", { class: "campo", hidden: true }, h("span", null, "Bandeira (opcional)"), bandeira);
-    const atualizar = () => {
+    function atualizar() {
       const t = centavos(recebido.value) - centavos(valor.value);
       troco.textContent = recebido.value && t >= 0 ? `Troco: ${dinheiro(t)}` : "";
       blocoDinheiro.hidden = forma !== "DINHEIRO";
       blocoCartao.hidden = !forma.startsWith("CARTAO");
-    };
+      if (fiado) fiado.el.hidden = forma !== "FIADO";
+    }
     recebido.addEventListener("input", atualizar);
     valor.addEventListener("input", atualizar);
-    const botoes = FORMAS_PDV.map((f) => {
+    // Fiado: quem fica devendo (o servidor confere limite e atraso)
+    const fiado = sessao.loja?.fiado_ativo ? escolherDevedor(alvo.telefone) : null;
+    const botoes = [...FORMAS_PDV, ...(fiado ? ["FIADO"] : [])].map((f) => {
       const b = h("button", { type: "button", class: f === forma ? "ativa" : "" }, rotulo("FormaPagamento", f));
       b.addEventListener("click", () => { forma = f; botoes.forEach((x) => x.classList.toggle("ativa", x === b)); atualizar(); });
       return b;
@@ -316,7 +348,7 @@ export function receber(alvo) {
       h("label", { class: "campo" }, h("span", null, alvo.parcial ? "Valor deste pagamento (pode ser só uma parte)" : "Valor deste pagamento"), valor),
       dividir,
       alvo.parcial ? h("label", { class: "campo" }, h("span", null, "Quem está pagando"), pagador) : null,
-      blocoDinheiro, blocoCartao,
+      blocoDinheiro, blocoCartao, fiado?.el,
       h("small", { class: "muted" }, "Pix pela integração Mercado Pago gera o QR Code e confirma sozinho. Sem integração, receba e registre como Pix."),
     );
     const ok = botaoAcao("Confirmar pagamento", async () => {
@@ -325,6 +357,10 @@ export function receber(alvo) {
       if (v <= 0) { msg.textContent = "Informe o valor."; msg.hidden = false; return; }
       if (v > alvo.restante) { msg.textContent = `O valor passa do que falta (${dinheiro(alvo.restante)}).`; msg.hidden = false; return; }
       const corpoReq = { id: uuid(), forma, valor_centavos: v, bandeira: bandeira.value.trim(), pagador: pagador.value.trim() };
+      if (forma === "FIADO") {
+        if (!fiado.valor()) { msg.textContent = "Escolha o cliente que vai ficar devendo."; msg.hidden = false; return; }
+        corpoReq.cliente_id = fiado.valor();
+      }
       if (forma === "DINHEIRO" && recebido.value) corpoReq.valor_recebido_centavos = centavos(recebido.value);
       try {
         const pg = await post(`/api/${alvo.tipo === "comanda" ? "comandas" : "pedidos"}/${alvo.id}/pagamentos/`, corpoReq);
@@ -481,7 +517,7 @@ export async function abrirPedido(id, { aoMudar } = {}) {
       if (para === "CONCLUIDO" && precisaPagar) {
         receberJunto = true;
         acoes.push(botaoAcao(`Receber ${dinheiro(falta)} e concluir`, async () => {
-          if (await receber({ tipo: "pedido", id: p.id, restante: falta })) await mudarStatus(p, para);
+          if (await receber({ tipo: "pedido", id: p.id, restante: falta, telefone: p.telefone_cliente })) await mudarStatus(p, para);
           await recarregar();
         }, `botao ${cls}`));
         continue;
@@ -491,7 +527,7 @@ export async function abrirPedido(id, { aoMudar } = {}) {
     }
     if (falta > 0 && !FINAIS.includes(p.status) && !receberJunto) {
       acoes.push(botaoAcao(`Receber ${dinheiro(falta)}`, async () => {
-        await receber({ tipo: "pedido", id: p.id, restante: falta });
+        await receber({ tipo: "pedido", id: p.id, restante: falta, telefone: p.telefone_cliente });
         await recarregar();
       }, "botao botao-primario"));
     }

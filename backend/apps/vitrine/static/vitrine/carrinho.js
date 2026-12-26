@@ -84,6 +84,7 @@
     }
     const desconto = descontoPromocao(p.promocao, unitario);  // promoção programada (dia/horário)
     unitario -= desconto;
+    if (p.por_peso) unitario = precoDoPeso(unitario, item.peso_gramas);  // até aqui era o preço do quilo
     const opcoes = {};
     (p.grupos || []).forEach(function (g) { g.opcoes.forEach(function (o) { opcoes[o.id] = o; }); });
     const ad = (item.adicionais || []).reduce(function (s, a) {
@@ -94,12 +95,83 @@
     return { unitario: unitario, adicionais_por_unidade: ad, total: (unitario + ad) * qtd, desconto_promocao: desconto };
   }
 
+  // ---- venda por quilo (igual a apfood_core.precos.preco_do_peso)
+  function precoDoPeso(precoQuilo, gramas) { return Math.floor((precoQuilo * (gramas || 0) + 500) / 1000); }
+  function textoPeso(gramas) { return (gramas / 1000).toFixed(3).replace(".", ",") + " kg"; }
+
+  /** "0,432" ou "0.432" (kg) → gramas. NaN = inválido. */
+  function pesoParaGramas(texto) {
+    const t = String(texto || "").trim().replace(",", ".");
+    if (!/^\d{1,3}(\.\d{1,3})?$/.test(t)) return NaN;
+    return Math.round(Number(t) * 1000);
+  }
+
+  /**
+   * Resposta da balança (protocolos de caixa Toledo e Filizola: STX, 5 ou 6 números em gramas, ETX).
+   * Devolve {gramas} | {erro: "instavel"|"negativo"|"sobrecarga"} | null (ainda não chegou um quadro inteiro).
+   */
+  function pesoDaBalanca(texto) {
+    const quadros = String(texto || "").match(/\x02([^\x02\x03]*)\x03/g);
+    if (!quadros) return null;
+    const q = quadros[quadros.length - 1].slice(1, -1).trim();
+    if (/^I+$/.test(q)) return { erro: "instavel" };
+    if (/^N+$/.test(q)) return { erro: "negativo" };
+    if (/^S+$/.test(q)) return { erro: "sobrecarga" };
+    if (/^\d{5,6}$/.test(q)) return { gramas: parseInt(q, 10) };
+    const kg = /^(\d{1,3})[.,](\d{3})$/.exec(q);  // modelos que mandam o ponto decimal
+    return kg ? { gramas: Number(kg[1]) * 1000 + Number(kg[2]) } : null;
+  }
+
+  /**
+   * "Peça também": até `max` produtos que costumam sair junto com o que está no carrinho.
+   * `s` = {pares: {id: [[id, força]]}, populares: [id]}. Evita categoria que já está no carrinho
+   * quando completa com os mais pedidos (quem pegou um lanche não precisa ver outro lanche).
+   */
+  function sugerir(idx, itens, s, max) {
+    if (!s || !itens.length) return [];
+    const tem = {}, cats = {}, pontos = {};
+    itens.forEach(function (i) {
+      (i.sabores || []).concat([i.produto_id]).forEach(function (id) { tem[id] = true; });
+      const p = idx.produtos[i.produto_id];
+      if (p && p.combo) p.combo.produtos.forEach(function (id) { tem[id] = true; });
+      const c = idx.categoriaDe[i.produto_id];
+      if (c) cats[c.id] = true;
+    });
+    const serve = function (id) {
+      const p = idx.produtos[id], c = idx.categoriaDe[id];
+      return p && !tem[id] && !p.esgotado && !p.por_peso && !(c && c.disponivel === false);
+    };
+    Object.keys(tem).forEach(function (id) {
+      ((s.pares || {})[id] || []).forEach(function (par) { if (serve(par[0])) pontos[par[0]] = Math.max(pontos[par[0]] || 0, par[1]); });
+    });
+    const ids = Object.keys(pontos).sort(function (a, b) { return pontos[b] - pontos[a]; });
+    (s.populares || []).forEach(function (id) {
+      const c = idx.categoriaDe[id];
+      if (ids.length < max && ids.indexOf(id) < 0 && serve(id) && c && !cats[c.id]) ids.push(id);
+    });
+    return ids.slice(0, max).map(function (id) { return idx.produtos[id]; });
+  }
+
+  /** Dá para pôr no carrinho com um toque (sem tamanho nem escolha obrigatória)? */
+  function semEscolha(p) {
+    return !(p.variacoes || []).length && !(p.grupos || []).some(function (g) { return g.min > 0; });
+  }
+
+  /** Item do carrinho no formato que o servidor recebe. */
+  function paraApi(i) {
+    const r = { produto_id: i.produto_id, quantidade: i.quantidade, variacao_id: i.variacao_id || null,
+      sabores: i.sabores || [], adicionais: i.adicionais || [], observacao: i.observacao || "" };
+    if (i.peso_gramas) r.peso_gramas = i.peso_gramas;
+    return r;
+  }
+
   /** Erros de montagem do item (mesmas regras do servidor). [] = válido. */
   function validar(idx, item) {
     const p = idx.produtos[item.produto_id];
     if (!p) return ["Produto indisponível"];
     const erros = [];
     if (p.esgotado) erros.push(p.nome + " está esgotado");
+    if (p.por_peso && !(item.peso_gramas > 0)) erros.push("Informe o peso");
     if ((p.variacoes || []).length && !item.variacao_id) erros.push("Escolha o tamanho");
     const cat = idx.categoriaDe[p.id] || {};
     const sabores = item.sabores || [];
@@ -134,6 +206,7 @@
       const v = (p.variacoes || []).find(function (x) { return x.id === item.variacao_id; });
       if (v) nome += " (" + v.nome + ")";
     }
+    if (item.peso_gramas) nome += " (" + textoPeso(item.peso_gramas) + ")";
     const nomes = {};
     (p.grupos || []).forEach(function (g) { g.opcoes.forEach(function (o) { nomes[o.id] = o.nome; }); });
     const extras = (item.adicionais || []).map(function (a) {
@@ -204,7 +277,8 @@
 
   return {
     reais: reais, paraCentavos: paraCentavos, indexar: indexar, precificar: precificar, validar: validar,
-    descontoPromocao: descontoPromocao,
+    descontoPromocao: descontoPromocao, precoDoPeso: precoDoPeso, textoPeso: textoPeso, pesoParaGramas: pesoParaGramas,
+    pesoDaBalanca: pesoDaBalanca, sugerir: sugerir, semEscolha: semEscolha, paraApi: paraApi,
     descrever: descrever, saboresCompativeis: saboresCompativeis, totais: totais, Carrinho: Carrinho,
     telefoneValido: telefoneValido, mascaraTelefone: mascaraTelefone,
   };

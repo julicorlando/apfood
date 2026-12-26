@@ -67,7 +67,8 @@ class UsuarioSerializer(serializers.ModelSerializer):
         fields = ["id", "username", "nome", "papel", "empresa", "lojas"]
 
     def get_lojas(self, u):
-        return [{"id": str(l.id), "nome": l.nome, "slug": l.slug} for l in u.lojas_permitidas()]
+        return [{"id": str(l.id), "nome": l.nome, "slug": l.slug, "fiado_ativo": l.fiado_ativo}
+                for l in u.lojas_permitidas()]
 
     def get_empresa(self, u):
         return {"id": str(u.empresa_id), "nome": u.empresa.nome} if u.empresa_id else None
@@ -100,6 +101,12 @@ class ProdutoSerializer(BaseLoja):
     class Meta(BaseLoja.Meta):
         model = Produto
         read_only_fields = BaseLoja.Meta.read_only_fields + ["estoque_atual", "custo_centavos"]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs.get("vendido_por_peso") and self.instance is not None and self.instance.variacoes.ativos().filter(ativo=True).exists():
+            raise serializers.ValidationError({"vendido_por_peso": ["produto com tamanhos não pode ser vendido por quilo"]})
+        return attrs
 
     def get_variacoes(self, p):
         return VariacaoSerializer(p.variacoes.ativos().filter(ativo=True), many=True).data
@@ -142,6 +149,8 @@ class ClienteSerializer(BaseLoja):
 
     class Meta(BaseLoja.Meta):
         model = Cliente
+        exclude = ["loja", "fiado_token"]  # o link do extrato só sai pela tela Fiado
+        read_only_fields = BaseLoja.Meta.read_only_fields + ["fiado_liberado", "fiado_limite_centavos", "fiado_cobrado_em"]
 
     def get_enderecos(self, c):
         return EnderecoSerializer(c.enderecos.ativos(), many=True).data
@@ -310,6 +319,8 @@ class ItemIn(serializers.Serializer):
     sabores = serializers.ListField(child=serializers.UUIDField(), required=False, default=list)
     adicionais = AdicionalIn(many=True, required=False, default=list)
     observacao = serializers.CharField(required=False, allow_blank=True, default="", max_length=255)
+    peso_gramas = serializers.IntegerField(min_value=1, max_value=100_000, required=False, allow_null=True,
+                                           help_text="venda por quilo (PDV)")
 
 
 class EnderecoIn(serializers.Serializer):
@@ -375,6 +386,16 @@ class PedidoOnlineIn(PedidoIn):
         return campos
 
 
+class PedidoGrupoIn(PedidoOnlineIn):
+    """Fechamento do pedido em grupo: os itens vêm dos participantes; sem cupom nem agendamento."""
+
+    def get_fields(self):
+        campos = super().get_fields()
+        for nome in ("itens", "cupom_codigo", "agendado_para", "cpf_nota", "id"):
+            campos.pop(nome, None)
+        return campos
+
+
 class PedidoMesaIn(PedidoIn):
     """Autoatendimento pelo QR Code da mesa: só itens, nome e observação."""
 
@@ -405,6 +426,7 @@ class PagamentoIn(serializers.Serializer):
     pago_online = serializers.BooleanField(default=False)
     pagador = serializers.CharField(required=False, allow_blank=True, default="", max_length=60,
                                     help_text='quem pagou esta parte (mesa): "Cliente 1", "João"')
+    cliente_id = serializers.UUIDField(required=False, allow_null=True, help_text="fiado: quem fica devendo")
 
 
 # --- caixa ------------------------------------------------------------------

@@ -99,3 +99,12 @@ def custo_medio_ponderado(
         return custo_entrada_centavos
     total = saldo_atual * custo_atual_centavos + qtd_entrada * custo_entrada_centavos
     return _arredondar(total / (saldo_atual + qtd_entrada))
+
+
+def preco_do_peso(preco_quilo_centavos: int, gramas: int) -> int:
+    """Venda por quilo: centavos do peso (meio centavo arredonda para cima, como no carrinho.js)."""
+    return (preco_quilo_centavos * gramas + 500) // 1000
+
+
+def texto_peso(gramas: int) -> str:
+    return f"{gramas / 1000:.3f} kg".replace(".", ",")

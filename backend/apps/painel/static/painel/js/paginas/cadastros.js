@@ -16,6 +16,8 @@ const camposProduto = (tipo) => [
   ...(tipo === "VENDA" ? [
     { nome: "categoria", rotulo: "Categoria", tipo: "fk", url: "/api/categorias/" },
     { nome: "preco_centavos", rotulo: "Preço (R$)", tipo: "dinheiro", ajuda: "Produtos com tamanhos usam o preço de cada variação." },
+    { nome: "vendido_por_peso", rotulo: "Vender por quilo (o preço acima é o do kg)", tipo: "bool",
+      ajuda: "Self-service, açaí, marmita. O PDV lê o peso da balança ou aceita digitado. Não aparece no cardápio online. Para baixar estoque, use a unidade KG." },
     { nome: "descricao", rotulo: "Descrição (aparece no cardápio)", tipo: "textarea" },
     { nome: "imagem", rotulo: "Foto", tipo: "imagem", largo: true },
     { nome: "ativo", rotulo: "Ativo", tipo: "bool", padrao: true },
@@ -41,6 +43,10 @@ const camposProduto = (tipo) => [
     { nome: "cst_csosn", rotulo: "CST/CSOSN" },
     { nome: "cest", rotulo: "CEST" },
     { nome: "origem", rotulo: "Origem (0 = nacional)", tipo: "numero" },
+    { nome: "ibs_cbs_cclasstrib", rotulo: "cClassTrib do IBS/CBS", max: 6,
+      ajuda: "Vazio = usa o padrão da tela Fiscal. Item de revenda (lata, cerveja) pode ter outro código: confirme com o contador." },
+    { nome: "ibs_cbs_reducao", rotulo: "Redução do IBS/CBS (%)", tipo: "decimal", passo: "0.01",
+      ajuda: "Só se este produto tiver código próprio. Vazio com código próprio = sem redução." },
   ] : []),
 ];
 
@@ -138,7 +144,7 @@ export function produtos() {
       { rotulo: "", valor: (p) => p.imagem ? h("img", { src: p.imagem, alt: "", class: "foto-previa", style: { width: "44px", height: "44px" } }) : "" },
       { rotulo: "Produto", valor: (p) => h("div", null, h("div", { class: "negrito" }, p.nome),
         p.variacoes?.length ? h("small", { class: "muted" }, p.variacoes.map((v) => `${v.nome} ${dinheiro(v.preco_centavos)}`).join(" · ")) : null) },
-      { rotulo: "Preço", classe: "num", valor: (p) => (p.variacoes?.length ? "—" : dinheiro(p.preco_centavos)) },
+      { rotulo: "Preço", classe: "num", valor: (p) => (p.variacoes?.length ? "—" : `${dinheiro(p.preco_centavos)}${p.vendido_por_peso ? "/kg" : ""}`) },
       { rotulo: "Situação", valor: (p) => !p.ativo ? etiqueta("Inativo") : pausadoAgora(p)
         ? etiqueta(p.pausado_ate ? `Esgotado até ${new Date(p.pausado_ate).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : "Esgotado", "e-alerta")
         : etiqueta("À venda", "e-ok") },

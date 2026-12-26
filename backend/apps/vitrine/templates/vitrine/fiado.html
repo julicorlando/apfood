@@ -1,0 +1,9 @@
+{% extends "vitrine/base.html" %}{% load static %}
+{% block titulo %}Sua conta — {{ loja.nome }}{% endblock %}
+{% block meta %}<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">{% endblock %}
+{% block conteudo %}
+  <header class="topo"><div class="topo-linha"><div><h1>{{ loja.nome }}</h1><div class="info">Sua conta na loja</div></div></div></header>
+  <div class="acomp" id="conteudo" aria-live="polite"><div class="cartao">Carregando…</div></div>
+  {{ token|json_script:"token-fiado" }}
+{% endblock %}
+{% block scripts %}<script src="{% static 'vitrine/fiado.js' %}"></script>{% endblock %}

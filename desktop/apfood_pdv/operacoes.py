@@ -15,7 +15,7 @@ from datetime import datetime
 
 from apfood_core import promocoes, totais
 from apfood_core.enums import RegraPrecoSabores
-from apfood_core.precos import preco_sabores
+from apfood_core.precos import preco_do_peso, preco_sabores
 
 from .api import ApiClient, ErroApi, SemConexao
 from .local_db import BancoLocal
@@ -97,6 +97,8 @@ class PDV:
                 precos.append(sv["preco_centavos"] if sv else sp.get("preco_centavos", 0))
             preco = preco_sabores(precos, RegraPrecoSabores(cat.get("regra_preco_sabores", "MAIOR")))
         preco -= self.promocao(p, preco, canal)[0]  # promoção programada (dia/horário)
+        if item.get("peso_gramas"):  # venda por quilo
+            preco = preco_do_peso(preco, item["peso_gramas"])
         escolhidos = []
         for a in item.get("adicionais", []):
             ad = self.banco.obter("adicionais", a["adicional_id"]) or {}

@@ -280,11 +280,16 @@ def relatorio_faturamento(dados: dict, loja: dict, largura: int = 48) -> list[Li
     if r.get("cancelados"):
         out.append(Linha(_dupla(f"Cancelados ({r['cancelados']})", _r(r["cancelados_centavos"]), L)))
     formas = dados.get("por_forma") or []
-    if formas:
+    fiado = dados.get("fiado") or {}
+    if formas or fiado.get("recebido_centavos"):
         out += [_sep(L), Linha("RECEBIMENTOS POR FORMA", negrito=True)]
         for f in formas:
             out.append(Linha(_dupla(f"{_rotulo(FormaPagamento, f['forma'])} ({f['quantidade']})", _r(f["bruto_centavos"]), L)))
         tot = dados["recebido"]
+        if fiado.get("vendido_centavos"):
+            out.append(Linha(_dupla("Fiado (nao entrou no caixa)", "-" + formatar(fiado["vendido_centavos"]), L)))
+        if fiado.get("recebido_centavos"):
+            out.append(Linha(_dupla("Recebido de fiado anterior", formatar(fiado["recebido_centavos"]), L)))
         out.append(Linha(_dupla("Total recebido", formatar(tot["bruto_centavos"]), L), negrito=True))
         if tot.get("taxas_centavos"):
             out += [Linha(_dupla("Taxas (cartão/online)", "-" + _r(tot["taxas_centavos"]), L)),

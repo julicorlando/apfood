@@ -146,6 +146,15 @@ class Loja(ModeloBase):
     resumo_diario_whatsapp = models.CharField(max_length=120, blank=True, help_text="números que recebem; separe por vírgula")
     # Reservas de mesa pelo link da loja
     aceita_reservas = models.BooleanField(default=False)
+    # Fiado (caderneta digital): só para clientes liberados pelo gerente
+    fiado_ativo = models.BooleanField(default=False)
+    fiado_prazo_dias = models.PositiveSmallIntegerField(default=30, help_text="vencimento de cada compra fiada")
+    fiado_bloquear_atraso = models.BooleanField(default=True, help_text="cliente com conta vencida não compra fiado")
+    fiado_cobranca_automatica = models.BooleanField(default=False, help_text="lembrete no WhatsApp no vencimento e a cada 7 dias")
+    # Cardápio online
+    sugestoes_ativas = models.BooleanField(default=True, help_text='mostra "Peça também" no carrinho')
+    pedido_em_grupo = models.BooleanField(default=True, help_text="cada pessoa escolhe o seu pelo mesmo link")
+    google_avaliacao_url = models.URLField(max_length=300, blank=True, help_text="link para avaliar a loja no Google")
     # Totem de autoatendimento (link secreto)
     token_totem = models.CharField(max_length=40, blank=True, editable=False)
     momento_baixa_estoque = models.CharField(

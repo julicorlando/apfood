@@ -3,6 +3,7 @@ import { get, lista, post, sessao } from "../api.js";
 import { anexar, aviso, botaoAcao, centavos, dinheiro, erro, h, limpar, modal, opcoes, trocar, uuid } from "../ui.js";
 import { imprimirLinhas, imprimirPedido, mostrarCupom, receber } from "./comum.js";
 import { abrirCaixaModal } from "./operacao.js";
+import { campoPeso } from "../balanca.js";
 
 const C = () => window.ApCarrinho;
 
@@ -20,7 +21,7 @@ export async function carregarCardapio() {
   }]));
   const conv = (p) => ({
     id: p.id, nome: p.nome, preco_centavos: p.preco_centavos, variacoes: p.variacoes || [], esgotado: !!p.pausado && (!p.pausado_ate || new Date(p.pausado_ate) > new Date()),
-    codigo: p.codigo, imagem: p.imagem, grupos: (p.grupos_adicionais || []).map((id) => gruposPorId[id]).filter(Boolean),
+    por_peso: !!p.vendido_por_peso, codigo: p.codigo, imagem: p.imagem, grupos: (p.grupos_adicionais || []).map((id) => gruposPorId[id]).filter(Boolean),
   });
   const ordem = (a, b) => (a.ordem ?? 0) - (b.ordem ?? 0) || a.nome.localeCompare(b.nome);
   const categorias = cats.sort(ordem).map((c) => ({
@@ -47,9 +48,12 @@ export function precoProduto(p) {
   const varia = p.variacoes.length;
   const base = varia ? Math.min(...p.variacoes.map((v) => v.preco_centavos)) : p.preco_centavos;
   const d = C().descontoPromocao(p.promocao, base);
-  const texto = (varia ? "a partir de " : "") + dinheiro(base - d);
+  const texto = (varia ? "a partir de " : "") + dinheiro(base - d) + (p.por_peso ? "/kg" : "");
   return d ? h("span", { title: p.promocao.nome }, `🔥 ${texto}`) : texto;
 }
+
+/** Produto que entra direto, sem perguntar nada. */
+export const produtoSimples = (idx, p) => !p.por_peso && !p.variacoes.length && !p.grupos.length && (idx.categoriaDe[p.id]?.max_sabores || 1) < 2;
 
 /** Modal de montagem do item (tamanho, sabores, adicionais, observação). Resolve o item ou null. */
 export function montarItem(idx, produto) {
@@ -145,14 +149,15 @@ export function montarItem(idx, produto) {
         listaEl);
     });
 
+    const pesagem = produto.por_peso ? campoPeso((g) => { item.peso_gramas = g; atualizarPreco(); }) : null;
     const obs = h("input", { type: "text", placeholder: "Ex.: sem cebola", maxlength: 255 });
     obs.addEventListener("input", () => { item.observacao = obs.value; });
     const qtd = h("input", { type: "number", min: 1, value: 1, style: { maxWidth: "90px" } });
     qtd.addEventListener("input", () => { item.quantidade = Math.max(1, parseInt(qtd.value, 10) || 1); atualizarPreco(); });
 
-    anexar(corpo, [erroEl, blocoVariacoes, blocoSabores, ...blocoGrupos,
+    anexar(corpo, [erroEl, pesagem?.el, blocoVariacoes, blocoSabores, ...blocoGrupos,
       h("label", { class: "campo" }, h("span", null, "Observação"), obs),
-      h("label", { class: "campo" }, h("span", null, "Quantidade"), qtd)]);
+      produto.por_peso ? null : h("label", { class: "campo" }, h("span", null, "Quantidade"), qtd)]);
     desenharSabores();
     atualizarPreco();
 
@@ -164,7 +169,8 @@ export function montarItem(idx, produto) {
       resultado = { ...item, sabores: [...item.sabores], adicionais: item.adicionais.map((a) => ({ ...a })) };
       m.fechar();
     });
-    const m = modal({ titulo: produto.nome, corpo, rodape: [ok], aoFechar: () => resolve(resultado) });
+    const m = modal({ titulo: produto.nome, corpo, rodape: [ok], aoFechar: () => { pesagem?.parar(); resolve(resultado); } });
+    pesagem?.iniciar();
   });
 }
 
@@ -230,7 +236,7 @@ export function pdv() {
       });
 
       async function escolher(p) {
-        const simples = !p.variacoes.length && !p.grupos.length && (idx.categoriaDe[p.id]?.max_sabores || 1) < 2;
+        const simples = produtoSimples(idx, p);
         const item = simples ? { produto_id: p.id, quantidade: 1, adicionais: [], sabores: [], observacao: "" } : await montarItem(idx, p);
         if (!item) return;
         const igual = simples && estado.itens.find((i) => i.produto_id === p.id && !i.adicionais.length && !i.variacao_id && !i.observacao);
@@ -296,8 +302,8 @@ export function pdv() {
               i.observacao ? h("div", { class: "detalhe" }, `Obs.: ${i.observacao}`) : null,
               h("div", { class: "qtd", style: { marginTop: "4px" } },
                 h("button", { type: "button", "aria-label": "Menos", onclick: () => { i.quantidade -= 1; if (i.quantidade <= 0) estado.itens.splice(n, 1); desenharCarrinho(); } }, "−"),
-                h("span", null, String(i.quantidade)),
-                h("button", { type: "button", "aria-label": "Mais", onclick: () => { i.quantidade += 1; desenharCarrinho(); } }, "+"))),
+                i.peso_gramas ? null : h("span", null, String(i.quantidade)),
+                i.peso_gramas ? null : h("button", { type: "button", "aria-label": "Mais", onclick: () => { i.quantidade += 1; desenharCarrinho(); } }, "+"))),
             h("div", { class: "num negrito" }, dinheiro(preco.total)));
         }) : h("div", { class: "vazio" }, "Toque nos produtos para adicionar."));
 
@@ -383,8 +389,7 @@ export function pdv() {
             id: uuid(), canal: "MESA", tipo_atendimento: "CONSUMO_LOCAL", comanda,
             mesa: estado.mesa.nome.replace(/^Mesa\s*/i, "").slice(0, 10), nome_cliente: estado.cliente.nome.trim(),
             observacao: estado.observacao,
-            itens: estado.itens.map((i) => ({ produto_id: i.produto_id, quantidade: i.quantidade, variacao_id: i.variacao_id || null,
-              sabores: i.sabores || [], adicionais: i.adicionais || [], observacao: i.observacao || "" })),
+            itens: estado.itens.map(C().paraApi),
           });
           if (cozinha.cozinha) imprimirPedido(p.id, "cozinha").catch(erro);
           aviso(`Pedido #${p.numero} enviado para ${estado.mesa.nome}.`, "ok");
@@ -518,10 +523,7 @@ export function pdv() {
           canal: delivery ? "DELIVERY" : "BALCAO",
           tipo_atendimento: delivery ? "ENTREGA" : estado.modo === "RETIRADA" ? "RETIRADA" : "CONSUMO_LOCAL",
           origem_contato: delivery ? estado.origem : "PRESENCIAL",
-          itens: estado.itens.map((i) => ({
-            produto_id: i.produto_id, quantidade: i.quantidade, variacao_id: i.variacao_id || null,
-            sabores: i.sabores || [], adicionais: i.adicionais || [], observacao: i.observacao || "",
-          })),
+          itens: estado.itens.map(C().paraApi),
           nome_cliente: estado.cliente.nome.trim(),
           telefone_cliente: estado.cliente.telefone.replace(/\D/g, ""),
           senha: estado.senha.trim(),
@@ -551,7 +553,7 @@ export function pdv() {
         aviso(`Pedido #${pedido.numero} lançado.`, "ok");
         if (escolha.cozinha) imprimirPedido(pedido.id, "cozinha").catch(erro);
         let quitado = false;
-        if (escolha.receber) quitado = await receber({ tipo: "pedido", id: pedido.id, restante: pedido.total_centavos });
+        if (escolha.receber) quitado = await receber({ tipo: "pedido", id: pedido.id, restante: pedido.total_centavos, telefone: pedido.telefone_cliente });
         if (quitado || !escolha.receber) {
           try {
             if (quitado) {
@@ -574,7 +576,7 @@ export function pdv() {
           const receberAgora = h("input", { type: "checkbox", checked: !delivery });
           const imprimir = h("input", { type: "checkbox", checked: true });
           const cozinha = h("input", { type: "checkbox", checked: false });
-          const previsto = h("select", null, opcoes("FormaPagamento").filter((o) => o.valor !== "MARKETPLACE").map((o) => h("option", { value: o.valor, selected: o.valor === estado.previsto }, o.rotulo)));
+          const previsto = h("select", null, opcoes("FormaPagamento").filter((o) => !["MARKETPLACE", "FIADO"].includes(o.valor)).map((o) => h("option", { value: o.valor, selected: o.valor === estado.previsto }, o.rotulo)));
           const troco = h("input", { type: "text", inputmode: "decimal", placeholder: "Troco para quanto?", value: estado.trocoPara });
           const origem = h("select", null, opcoes("OrigemContato").filter((o) => o.valor !== "SITE").map((o) => h("option", { value: o.valor, selected: o.valor === estado.origem }, o.rotulo)));
           const t = totais();

@@ -1,7 +1,7 @@
 // Combos, importar cardápio (foto/PDF/texto), lista de compras pelo estoque mínimo e tempo por etapa.
 import { del, get, lista, post, put, sessao } from "../api.js";
 import {
-  aviso, barras, botaoAcao, centavos, confirmar, dinheiro, erro, h, kpi, modal, reais, tabela, trocar,
+  aviso, barras, botaoAcao, centavos, confirmar, dinheiro, erro, h, hojeISO, kpi, modal, reais, tabela, trocar,
 } from "../ui.js";
 import { paginaRelatorio } from "./gestao.js";
 
@@ -303,6 +303,7 @@ export function faturamento() {
             kpi("Faturamento", dinheiro(rs.faturamento_centavos), `${periodo}${r.operador ? ` · ${r.operador}` : ""}`),
             kpi("Pedidos", String(rs.pedidos), `ticket médio ${dinheiro(rs.ticket_medio_centavos)}`),
             kpi("Recebido", dinheiro(r.recebido.bruto_centavos), r.recebido.taxas_centavos ? `líquido ${dinheiro(r.recebido.liquido_centavos)}` : ""),
+            r.fiado.vendido_centavos || r.fiado.recebido_centavos ? kpi("Fiado", `${dinheiro(r.fiado.vendido_centavos)} vendido`, `${dinheiro(r.fiado.recebido_centavos)} recebido (já somado em Recebido)`) : null,
             kpi("Cancelados", String(rs.cancelados), rs.cancelados ? dinheiro(rs.cancelados_centavos) : "")),
           h("div", { class: "grade grade-2" },
             h("div", { class: "cartao" }, h("h2", null, "Recebimentos por forma"), tabela([
@@ -329,7 +330,7 @@ export function faturamento() {
   };
 }
 
-const ROT_FORMA = { DINHEIRO: "Dinheiro", PIX: "Pix", CARTAO_CREDITO: "Cartão de crédito", CARTAO_DEBITO: "Cartão de débito",
+const ROT_FORMA = { FIADO: "Fiado (ainda não recebido)", DINHEIRO: "Dinheiro", PIX: "Pix", CARTAO_CREDITO: "Cartão de crédito", CARTAO_DEBITO: "Cartão de débito",
   VOUCHER: "Vale-refeição/alimentação", MARKETPLACE: "Marketplace", OUTRO: "Outro" };
 const ROT_CANAL = { ONLINE: "Cardápio online", BALCAO: "Balcão", DELIVERY: "Delivery", MESA: "Mesa", MARKETPLACE: "Marketplace" };
 const rotuloForma = (f) => ROT_FORMA[f] || f;
@@ -353,6 +354,7 @@ async function imprimirA4(r, periodo) {
       linha("Taxas de entrega", dinheiro(rs.taxas_entrega_centavos)), linha("Acréscimos / serviço", dinheiro(rs.acrescimos_centavos)),
       linha("Descontos", `- ${dinheiro(rs.descontos_centavos)}`), linha(`Cancelados (${rs.cancelados})`, dinheiro(rs.cancelados_centavos))])}
     ${tab("Recebimentos por forma de pagamento", [...r.por_forma.map((f) => linha(`${rotuloForma(f.forma)} (${f.quantidade})`, `${dinheiro(f.bruto_centavos)}${f.taxas_centavos ? ` <span class="sub">(taxas ${dinheiro(f.taxas_centavos)})</span>` : ""}`)),
+      ...(r.fiado.recebido_centavos ? [linha("Recebido de fiado anterior", dinheiro(r.fiado.recebido_centavos))] : []),
       linha("Total recebido", dinheiro(r.recebido.bruto_centavos), true), ...(r.recebido.taxas_centavos ? [linha("Líquido (sem taxas)", dinheiro(r.recebido.liquido_centavos), true)] : [])])}
     ${tab("Vendas por canal", r.por_canal.map((c) => linha(`${ROT_CANAL[c.canal] || c.canal} (${c.pedidos})`, dinheiro(c.faturamento_centavos))))}
     ${r.operador ? "" : tab("Recebido por operador", r.por_operador.map((o) => linha(`${escapar(o.operador)} (${o.quantidade})`, dinheiro(o.bruto_centavos))))}
@@ -368,3 +370,55 @@ async function imprimirA4(r, periodo) {
   setTimeout(() => { f.contentWindow.focus(); f.contentWindow.print(); setTimeout(() => f.remove(), 60000); }, 300);
 }
 const escapar = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// =============================================================================== previsão de produção
+export function previsao() {
+  return {
+    titulo: "Previsão de produção",
+    async render(raiz) {
+      const area = h("div");
+      const dia = h("input", { type: "date", value: hojeISO(1), min: hojeISO(), max: hojeISO(14), style: { maxWidth: "170px" }, "aria-label": "Dia" });
+      const margem = h("select", { style: { maxWidth: "190px" }, "aria-label": "Margem de segurança" }, [0, 5, 10, 15, 20, 30].map((v) => h("option", { value: v, selected: v === 10 }, v ? `+${v}% de margem` : "sem margem")));
+      const imprimir = h("button", { type: "button", class: "botao", onclick: () => window.print() }, "Imprimir");
+      trocar(raiz, h("div", { class: "barra-ferramentas" }, dia, margem, h("span", { class: "espaco" }), imprimir), area);
+      const num = (v) => String(v).replace(".", ",");
+      let pedido = 0;
+      async function carregar() {
+        if (!dia.value) return;
+        const n = ++pedido;
+        const r = await get(`/api/relatorios/previsao/?data=${dia.value}&margem=${margem.value}`);
+        if (n !== pedido) return;
+        if (!r.produtos.length) { trocar(area, h("div", { class: "cartao vazio" }, "Ainda não há vendas suficientes para prever. Volte depois de alguns dias de uso.")); return; }
+        const semana = new Date(`${r.data}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "long" });
+        const falta = r.insumos.filter((i) => i.falta > 0);
+        const texto = () => `Separar para ${semana}:\n${r.insumos.map((i) => `• ${i.nome}: ${num(i.precisa)} ${i.unidade}`).join("\n")}`;
+        trocar(area,
+          h("div", { class: `alerta ${r.pouco_historico ? "alerta-aviso" : ""}`, style: { marginBottom: "16px" } },
+            r.pouco_historico ? "Pouco histórico para este dia da semana: usando a média dos últimos 28 dias. "
+              : `Pela média de ${r.dias_usados.length} ${semana}(s) recentes, com mais peso para as últimas. `,
+            "Não considera feriado, evento ou chuva: ajuste pela sua experiência."),
+          h("div", { class: "grade grade-kpi", style: { marginBottom: "16px" } },
+            kpi("Pedidos previstos", String(r.pedidos_previstos), semana),
+            kpi("Insumos em falta", String(falta.length), falta.length ? falta.slice(0, 3).map((i) => i.nome).join(", ") : "estoque suficiente")),
+          h("div", { class: "grade grade-2" },
+            h("div", null, h("h2", null, "Vendas previstas"), tabela([
+              { rotulo: "Produto", valor: (p) => h("div", null, h("strong", null, p.nome), h("small", { class: "muted", style: { display: "block" } }, p.categoria)) },
+              { rotulo: "Deve vender", classe: "num", valor: (p) => `${num(p.previsto)}${p.unidade === "KG" ? " kg" : ""}` },
+              { rotulo: "Menor / maior", classe: "num", valor: (p) => `${num(p.minimo)} / ${num(p.maximo)}` },
+              { rotulo: "Preparar", classe: "num", valor: (p) => h("strong", null, `${num(p.preparar)}${p.unidade === "KG" ? " kg" : ""}`) },
+            ], r.produtos)),
+            h("div", null, h("h2", null, "Insumos para separar"), tabela([
+              { rotulo: "Insumo", valor: (i) => h("strong", null, i.nome) },
+              { rotulo: "Precisa", classe: "num", valor: (i) => `${num(i.precisa)} ${i.unidade}` },
+              { rotulo: "Tem", classe: "num", valor: (i) => `${num(i.tem)} ${i.unidade}` },
+              { rotulo: "Falta", classe: "num", valor: (i) => (i.falta ? h("span", { class: "etiqueta e-erro" }, `${num(i.falta)} ${i.unidade}`) : "—") },
+            ], r.insumos, { vazio: "Cadastre a ficha técnica e marque “Baixar insumos” nos produtos para ver os insumos." }),
+            r.insumos.length ? h("div", { class: "acoes", style: { marginTop: "10px" } },
+              botaoAcao("📋 Copiar lista", async () => { await navigator.clipboard.writeText(texto()); aviso("Lista copiada.", "ok"); })) : null)));
+      }
+      dia.addEventListener("change", () => carregar().catch(erro));
+      margem.addEventListener("change", () => carregar().catch(erro));
+      await carregar();
+    },
+  };
+}

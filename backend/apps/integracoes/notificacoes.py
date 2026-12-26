@@ -23,7 +23,7 @@ def mensagem(pedido) -> str | None:
     if not modelo:
         return None
     link = settings.APFOOD["URL_PUBLICA"].rstrip("/") + f"/pedido/{pedido.token_rastreio}/"
-    return modelo.format(
+    texto = modelo.format(
         loja=pedido.loja.nome, numero=pedido.numero, link=link, motivo=pedido.motivo_cancelamento,
         retirada=" para retirada" if pedido.tipo_atendimento == "RETIRADA" else "",
         agendado=f" 📅 Agendado para {timezone.localtime(pedido.agendado_para):%d/%m às %H:%M}."
@@ -31,6 +31,9 @@ def mensagem(pedido) -> str | None:
         codigo=f"\n🔑 Código de recebimento: *{pedido.codigo_entrega}* — informe ao entregador ao receber."
         if pedido.entregador_id else "",
     ).strip()
+    if pedido.status == "CONCLUIDO" and pedido.loja.google_avaliacao_url:
+        texto += f"\n📍 E ajude outras pessoas avaliando no Google: {pedido.loja.google_avaliacao_url}"
+    return texto
 
 
 def notificar_status(pedido) -> None:

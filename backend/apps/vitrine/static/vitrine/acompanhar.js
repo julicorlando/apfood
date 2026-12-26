@@ -151,6 +151,15 @@
     return cartao;
   }
 
+  // O mesmo convite para todos os clientes, qualquer que seja a nota dada aqui (regra do Google)
+  function blocoGoogle(p) {
+    if (!/^https:\/\//.test(p.google_avaliacao_url || "")) return null;
+    return el("div", { class: "cartao", style: "display:grid;gap:8px;text-align:center" }, [
+      el("b", { text: "📍 Avalie a " + p.loja + " no Google" }),
+      el("small", { text: "Sua opinião sincera ajuda quem está procurando onde pedir." }),
+      el("a", { class: "btn", style: "justify-content:center", href: p.google_avaliacao_url, target: "_blank", rel: "noopener", text: "Avaliar no Google" })]);
+  }
+
   function blocoIndicacao(p) {
     const i = p.indicacao;
     if (!i) return null;
@@ -195,6 +204,7 @@
       blocoPrevisao(p),
       blocoFoto(p),
       blocoAvaliacao(p),
+      blocoGoogle(p),
       blocoCodigo(p),
       blocoPix(p),
       blocoRastreio(p),

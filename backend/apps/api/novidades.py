@@ -452,3 +452,22 @@ class TemposView(APIView):
 
         inicio, fim = periodo(request)
         return Response(tempos(loja_da_requisicao(request), inicio, fim))
+
+
+# =============================================================================== previsão de produção
+class PrevisaoView(APIView):
+    """GET ?data=AAAA-MM-DD (padrão: amanhã; até 14 dias à frente) &margem=10"""
+
+    permission_classes = [EhGerente]
+
+    def get(self, request):
+        from apps.estoque import previsao
+
+        from .relatorios import ler_data
+
+        hoje = timezone.localdate()
+        dia = ler_data(request.query_params.get("data")) if request.query_params.get("data") else hoje + timedelta(days=1)
+        if dia is None or not hoje <= dia <= hoje + timedelta(days=14):
+            raise ErroNegocio("escolha uma data de hoje até 14 dias à frente", "data")
+        margem = min(_int(request.query_params.get("margem", 10), "margem"), 100)
+        return Response(previsao.calcular(loja_da_requisicao(request), dia, margem))

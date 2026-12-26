@@ -65,6 +65,7 @@ def dados_loja_publica(loja, request) -> dict:
         "pix_online": Integracao.ativa(loja, "PAGAMENTO", "mercadopago") is not None,
         "agendamento": _agendamento(loja),
         "reservas": loja.aceita_reservas,
+        "grupo": loja.pedido_em_grupo,
         # bairros com taxa cadastrada: sugestões no campo Bairro (o cliente ainda pode digitar outro)
         "recuperar_carrinho": bool(loja.carrinho_ativo and _whatsapp_ativo(loja)),
         "bairros": sorted({z.nome.strip() for z in ZonaEntrega.objects.ativos().filter(loja=loja, ativa=True, tipo="BAIRRO")}),
@@ -96,7 +97,7 @@ def dados_cardapio(loja, request) -> dict:
     for c in Categoria.objects.ativos().filter(loja=loja, ativa=True).order_by("ordem", "nome"):
         disponivel = c.disponivel_em(agora)
         produtos = []
-        for p in c.produtos.ativos().filter(ativo=True, disponivel_online=True, tipo="VENDA").order_by("ordem", "nome"):
+        for p in c.produtos.ativos().filter(ativo=True, disponivel_online=True, tipo="VENDA", vendido_por_peso=False).order_by("ordem", "nome"):
             pausado = p.pausado and (p.pausado_ate is None or p.pausado_ate > agora)
             grupos = []
             for pg in ProdutoGrupoAdicional.objects.filter(
@@ -134,7 +135,12 @@ def dados_cardapio(loja, request) -> dict:
                 or (r.data_fim and hoje > r.data_fim):
             continue
         do_dia.append({"nome": promo.nome, "descricao": promo.descricao, "resumo": r.descricao()})
-    return {"loja": dados_loja_publica(loja, request), "categorias": categorias, "promocoes": do_dia}
+    saida = {"loja": dados_loja_publica(loja, request), "categorias": categorias, "promocoes": do_dia}
+    if loja.sugestoes_ativas:
+        from apps.marketing import sugestoes
+
+        saida["sugestoes"] = sugestoes.da_loja(loja)
+    return saida
 
 
 def _combo(itens, preco) -> dict | None:
@@ -341,7 +347,8 @@ class AcompanharPedidoView(Publica):
             "foto_entrega": request.build_absolute_uri(p.foto_entrega.url) if p.foto_entrega else None,
             "repetir": _repetir(p) if p.status in ("CONCLUIDO", "SAIU_PARA_ENTREGA", "PRONTO") else None,
             "pix": next(({"valor_centavos": x.valor_centavos, **x.dados_externos}
-                         for x in p.pagamentos.filter(status="PENDENTE", forma="PIX") if x.dados_externos), None),
+                         for x in p.pagamentos.filter(status="PENDENTE", forma="PIX")
+                         if x.dados_externos and "grupo" not in x.dados_externos), None),
             # o cliente informa ao entregador na porta (o app do entregador pede para concluir)
             "codigo_entrega": p.codigo_entrega if p.tipo_atendimento == "ENTREGA" and p.entregador_id
             and p.status in ("RECEBIDO", "EM_PREPARO", "PRONTO", "SAIU_PARA_ENTREGA") else None,
@@ -352,6 +359,8 @@ class AcompanharPedidoView(Publica):
             "agendado_para": p.agendado_para,
             "indicacao": _indicacao(p),
             "pode_avaliar": p.status == "CONCLUIDO" and _avaliacao(p) is None,
+            # o mesmo convite para todo mundo, qualquer que seja a nota (o Google proíbe escolher só os satisfeitos)
+            "google_avaliacao_url": p.loja.google_avaliacao_url if p.status == "CONCLUIDO" else "",
         })
 
     def post(self, request, token):
@@ -383,7 +392,7 @@ def _repetir(p) -> list[dict]:
     são conferidos de novo pelo cardápio na hora."""
     itens = []
     for i in p.itens.prefetch_related("adicionais", "sabores"):
-        if not i.produto_id:
+        if not i.produto_id or i.peso_gramas:
             continue
         itens.append({"produto_id": str(i.produto_id), "quantidade": i.quantidade,
                       "variacao_id": str(i.variacao_id) if i.variacao_id else None,
@@ -624,3 +633,120 @@ class TotemPedidoView(Publica):
                 pg = pedidos_srv.cobrar_pix(pedido=pedido)
                 resposta["pix"] = {"valor_centavos": pg.valor_centavos, **pg.dados_externos}
         return Response(resposta, status=status.HTTP_201_CREATED)
+
+
+# =============================================================================
+# Pedido em grupo
+# =============================================================================
+class _Grupo(Publica):
+    throttle_scope = "grupo"
+
+    def grupo(self, slug, token):
+        from apps.pedidos.models import PedidoGrupo
+
+        return get_object_or_404(PedidoGrupo.objects.select_related("loja", "pedido"), loja=loja_publica(slug), token=token)
+
+    def resposta(self, g, eu=None, **extra):
+        from apps.pedidos import grupos
+
+        g.refresh_from_db()
+        return Response({**grupos.estado(g, eu), **extra})
+
+
+class GruposView(_Grupo):
+    """POST {nome}: cria o grupo. Devolve o link e o token de quem criou."""
+
+    throttle_scope = "publico_pedido"
+
+    def post(self, request, slug):
+        from apps.pedidos import grupos
+
+        g, eu = grupos.criar(loja_publica(slug), request.data.get("nome"))
+        return Response({"token": g.token, "participante": eu.token, "url": f"/{g.loja.slug}/grupo/{g.token}/"}, status=201)
+
+
+class GrupoView(_Grupo):
+    """GET ?eu=<token do participante>. POST {acao, eu, ...}: entrar | itens | remover | cancelar | pix."""
+
+    def get_throttles(self):
+        return [] if self.request.method == "GET" else super().get_throttles()
+
+    def get(self, request, slug, token):
+        return self.resposta(self.grupo(slug, token), request.query_params.get("eu"))
+
+    def post(self, request, slug, token):
+        from apps.pedidos import grupos
+
+        g, d = self.grupo(slug, token), request.data
+        acao, eu = d.get("acao"), d.get("eu")
+        if acao == "entrar":
+            p = grupos.entrar(g, d.get("nome"))
+            return self.resposta(g, p.token, participante=p.token)
+        if acao == "itens":
+            entrada = s.ItemIn(many=True, data=d.get("itens") or [])
+            entrada.is_valid(raise_exception=True)
+            grupos.salvar_itens(g, eu, entrada.validated_data, bool(d.get("pronto")))
+        elif acao == "remover":
+            entrada_id = s.serializers.UUIDField().run_validation(d.get("participante"))
+            grupos.remover(g, eu, entrada_id)
+        elif acao == "cancelar":
+            grupos.cancelar(g, eu)
+        elif acao == "pix":
+            pg = grupos.pagar_parte(g, eu)
+            return self.resposta(g, eu, pix={"valor_centavos": pg.valor_centavos, **pg.dados_externos})
+        else:
+            return Response({"detail": "ação inválida"}, status=400)
+        return self.resposta(g, eu)
+
+
+class GrupoFecharView(_Grupo):
+    """POST {eu, nome_cliente, telefone_cliente, tipo_atendimento, endereco, forma_pagamento_prevista, observacao}."""
+
+    throttle_scope = "publico_pedido"
+
+    def post(self, request, slug, token):
+        from apps.pedidos import grupos
+
+        g = self.grupo(slug, token)
+        entrada = s.PedidoGrupoIn(data=request.data)
+        entrada.is_valid(raise_exception=True)
+        pedido = grupos.fechar(g, request.data.get("eu"), entrada.validated_data)
+        return self.resposta(g, request.data.get("eu"), acompanhar=f"/pedido/{pedido.token_rastreio}/")
+
+
+# =============================================================================
+# Fiado: extrato do cliente (link secreto)
+# =============================================================================
+class FiadoPublicoView(Publica):
+    """GET: extrato. POST {valor_centavos?}: QR Code Pix para pagar a conta."""
+
+    throttle_scope = "publico"
+
+    def _cliente(self, token):
+        from apps.clientes.models import Cliente
+
+        c = get_object_or_404(Cliente.objects.ativos().select_related("loja"), fiado_token=token, anonimizado_em__isnull=True)
+        loja_publica(c.loja.slug)
+        return c
+
+    def get(self, request, token):
+        from apps.clientes import fiado
+        from apps.integracoes.models import Integracao
+
+        c = self._cliente(token)
+        e = fiado.extrato(c)
+        return Response({
+            "loja": c.loja.nome, "loja_slug": c.loja.slug, "whatsapp": c.loja.whatsapp or c.loja.telefone,
+            "nome": c.nome.split(" ")[0], "saldo_centavos": e["saldo_centavos"], "vencido_centavos": e["vencido_centavos"],
+            "vencimento": e["vencimento"], "pix_online": Integracao.ativa(c.loja, "PAGAMENTO", "mercadopago") is not None,
+            "lancamentos": [{k: x[k] for k in ("tipo", "tipo_rotulo", "valor_centavos", "em", "vencimento", "origem", "aberto_centavos")}
+                            for x in e["lancamentos"][:60]]})
+
+    def post(self, request, token):
+        from apps.clientes import fiado
+
+        valor = request.data.get("valor_centavos")
+        if valor is not None:
+            valor = s.serializers.IntegerField(min_value=1).run_validation(valor)
+        x = fiado.gerar_pix(self._cliente(token), valor_centavos=valor)
+        return Response({"valor_centavos": x.valor_centavos, **x.dados_externos}, status=201)

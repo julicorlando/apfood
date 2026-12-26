@@ -9,7 +9,8 @@
   const idx = C.indexar(DADOS);
   const MESA = DADOS.mesa || null;  // autoatendimento pelo QR Code da mesa
   const TOTEM = DADOS.totem || null;  // totem de autoatendimento no balcão
-  const carrinho = new C.Carrinho(MESA ? LOJA.slug + ":mesa:" + MESA.token : TOTEM ? LOJA.slug + ":totem" : LOJA.slug);
+  const GRUPO = DADOS.grupo || null;  // pedido em grupo: cada pessoa monta o seu
+  const carrinho = new C.Carrinho(MESA ? LOJA.slug + ":mesa:" + MESA.token : GRUPO ? LOJA.slug + ":grupo:" + GRUPO.token : TOTEM ? LOJA.slug + ":totem" : LOJA.slug);
   const estado = {
     tipo: LOJA.entrega ? "ENTREGA" : "RETIRADA", taxa: null, taxaErro: "", coords: null, cupom: null,
     pagamento: LOJA.pix_online ? "PIX" : "DINHEIRO", enviando: false,
@@ -96,7 +97,7 @@
     ])]));
     let modoApp = false;
     try { modoApp = localStorage.getItem("apfood_modo_app") === "1"; } catch (e) { modoApp = false; }
-    if (modoApp && !MESA && !TOTEM) $("#topo").prepend(el("a", { class: "voltar-app", href: window.Capacitor || /ApFoodCliente/.test(navigator.userAgent) ? "/app/" : "/", text: "← Restaurantes" }));
+    if (modoApp && !MESA && !TOTEM && !GRUPO) $("#topo").prepend(el("a", { class: "voltar-app", href: window.Capacitor || /ApFoodCliente/.test(navigator.userAgent) ? "/app/" : "/", text: "← Restaurantes" }));
     if (LOJA.reservas && !MESA && !TOTEM) {
       $("#topo").appendChild(el("a", { class: "aviso", style: "display:block;text-decoration:none", href: "/" + LOJA.slug + "/reservar/", text: "📅 Reservar mesa" }));
     }
@@ -311,7 +312,7 @@
   // "Transforme em combo": o cliente escolheu um item que faz parte de um combo mais em conta
   let sugestaoTimer = null;
   function sugerirCombo(p) {
-    if (MESA || TOTEM || p.combo) return;
+    if (MESA || TOTEM || GRUPO || p.combo) return;
     const noCarrinho = new Set(carrinho.itens.map(function (i) { return i.produto_id; }));
     let melhor = null;
     DADOS.categorias.forEach(function (c) {
@@ -365,6 +366,7 @@
 
   // ---------------------------------------------------------------- carrinho
   function renderBarra() {
+    if (GRUPO) grupo.mudou();
     const n = carrinho.contagem();
     const barra = $("#barra");
     barra.classList.toggle("oculto", n === 0);
@@ -372,6 +374,25 @@
     const t = C.totais(idx, carrinho.itens, 0, 0);
     barra.replaceChildren(el("button", { class: "btn", onclick: abrirCarrinho }, [
       el("span", { class: "qtd", text: n }), el("span", { text: "Ver carrinho" }), el("span", { text: C.reais(t.subtotal) })]));
+  }
+
+  /** "Peça também": o que costuma sair junto com o que já está no carrinho. */
+  function pecaTambem(aoAdicionar) {
+    const lista = C.sugerir(idx, carrinho.itens, DADOS.sugestoes, 6);
+    if (!lista.length) return null;
+    return el("section", { class: "peca-tambem", "aria-label": "Peça também" }, [el("b", { text: "Peça também" }),
+      el("div", { class: "peca-trilho" }, lista.map(function (p) {
+        return el("div", { class: "peca-item" }, [
+          p.imagem ? el("img", { src: p.imagem, alt: "", loading: "lazy" }) : null,
+          el("div", { class: "nome", text: p.nome }), el("div", { class: "preco" }, [precoExibicao(p)]),
+          el("button", { type: "button", "aria-label": "Adicionar " + p.nome, text: "Adicionar", onclick: function () {
+            if (!C.semEscolha(p)) { abrirProduto(p); return; }
+            const igual = carrinho.itens.find(function (i) { return i.produto_id === p.id && !(i.adicionais || []).length && !i.observacao; });
+            if (igual) { igual.quantidade += 1; carrinho.salvar(); }
+            else carrinho.adicionar({ produto_id: p.id, quantidade: 1, variacao_id: null, sabores: [], adicionais: [], observacao: "" });
+            aoAdicionar(); renderBarra();
+          } })]);
+      }))]);
   }
 
   function abrirCarrinho() {
@@ -390,6 +411,8 @@
             el("button", { type: "button", "aria-label": "adicionar um", text: "+", onclick: function () { carrinho.quantidade(i, 1); render(); renderBarra(); } })]),
         ]));
       });
+      const extras = pecaTambem(render);
+      if (extras) corpo.appendChild(extras);
       const t = C.totais(idx, carrinho.itens, 0, 0);
       corpo.appendChild(el("div", { class: "resumo" }, [el("div", { class: "total" }, [el("span", { text: "Subtotal" }), el("span", { text: C.reais(t.subtotal) })])]));
       if (LOJA.pedido_minimo_centavos && t.subtotal < LOJA.pedido_minimo_centavos) {
@@ -398,6 +421,7 @@
       corpo.appendChild(el("button", { class: "btn secundario", style: "margin-top:10px", text: "+ Adicionar mais itens", onclick: function () { fecharFolha(); } }));
     }
     render();
+    if (GRUPO) { abrirFolha("Meus itens", corpo, el("button", { class: "btn", style: "justify-content:center", text: "Terminei de escolher", onclick: function () { grupo.salvar(true); } })); return; }
     const continuar = el("button", { class: "btn", onclick: abrirCheckout }, [el("span", { text: "Continuar" }), el("span", { text: "→" })]);
     if (!LOJA.aberta && !MESA && !TOTEM && !LOJA.agendamento) { continuar.disabled = true; continuar.replaceChildren(el("span", { text: "Loja fechada no momento" })); }
     else if (!LOJA.aberta && !MESA && !TOTEM) continuar.replaceChildren(el("span", { text: "Agendar pedido" }), el("span", { text: "→" }));
@@ -460,10 +484,7 @@
       try {
         const r = await post("mesa/" + encodeURIComponent(MESA.token) + "/pedidos/", {
           nome_cliente: nome.value.trim(), observacao: obs.value.trim(),
-          itens: carrinho.itens.map(function (i) {
-            return { produto_id: i.produto_id, quantidade: i.quantidade, variacao_id: i.variacao_id || null,
-              sabores: i.sabores || [], adicionais: i.adicionais || [], observacao: i.observacao || "" };
-          }),
+          itens: carrinho.itens.map(C.paraApi),
         });
         carrinho.limpar();
         renderBarra();
@@ -482,7 +503,12 @@
 
   function fusoLoja() { return "-03:00"; }  // horários da loja: America/Sao_Paulo (sem horário de verão)
 
-  function abrirCheckout() {
+  function abrirCheckout(doGrupo) {
+    doGrupo = doGrupo && doGrupo.pessoas ? doGrupo : null;  // quem criou o grupo fecha o pedido de todos
+    const somar = function (taxa, desconto) {
+      if (!doGrupo) return C.totais(idx, carrinho.itens, taxa, desconto);
+      return { subtotal: doGrupo.subtotal_centavos, taxa: taxa, desconto: 0, total: doGrupo.subtotal_centavos + taxa };
+    };
     if (MESA) return abrirCheckoutMesa();
     if (TOTEM) return abrirCheckoutTotem();
     const salvo = perfil();
@@ -578,7 +604,7 @@
     }
 
     // quando: agora ou agendado (encomenda)
-    if (LOJA.agendamento) {
+    if (LOJA.agendamento && !doGrupo) {
       const dias = LOJA.agendamento.dias;
       if (!estado.dia || !dias.find(function (d) { return d.data === estado.dia; })) { estado.dia = dias[0].data; estado.hora = dias[0].horarios[0]; }
       const selDia = el("select", { "aria-label": "Dia" }, dias.map(function (d) { return el("option", { value: d.data, selected: d.data === estado.dia, text: d.rotulo }); }));
@@ -600,12 +626,11 @@
     }
 
     // pagamento
-    const formas = [["PIX", LOJA.pix_online ? "Pix agora (QR Code na próxima tela)" : "Pix na entrega/retirada"]]
-      .concat(LOJA.pix_online ? [["CARTAO_ONLINE", "Cartão agora (crédito ou débito, pelo Mercado Pago)"]] : [])
+    const formas = [["PIX", doGrupo && LOJA.pix_online ? "Cada um paga a sua parte no Pix" : LOJA.pix_online ? "Pix agora (QR Code na próxima tela)" : "Pix na entrega/retirada"]]
       .concat([["DINHEIRO", "Dinheiro"], ["CARTAO_CREDITO", "Cartão de crédito na entrega"], ["CARTAO_DEBITO", "Cartão de débito na entrega"],
         ["VOUCHER", "Vale-refeição na entrega"]]);
 
-    if (LOJA.pix_online) formas.splice(1, 0, ["CARTAO_ONLINE", "Cartão agora (crédito ou débito, pelo Mercado Pago)"]);
+    if (LOJA.pix_online && !doGrupo) formas.splice(1, 0, ["CARTAO_ONLINE", "Cartão agora (crédito ou débito, pelo Mercado Pago)"]);
     const troco = campo("troco", "Troco para quanto? (deixe vazio se não precisar)", { inputmode: "decimal", placeholder: "R$ 50,00" });
     troco.classList.toggle("oculto", estado.pagamento !== "DINHEIRO");
     corpo.appendChild(el("div", { class: "campo" }, [el("span", { text: "Pagamento" }), el("div", { class: "formas" }, formas.map(function ([v, r]) {
@@ -617,7 +642,7 @@
     // cupom
     const cupomInp = el("input", { placeholder: "Cupom de desconto", "aria-label": "cupom", maxlength: "30" });
     if (estado.cupom) cupomInp.value = estado.cupom.codigo;
-    corpo.appendChild(el("div", { class: "campo" }, [el("div", { class: "cupom" }, [cupomInp,
+    if (!doGrupo) corpo.appendChild(el("div", { class: "campo" }, [el("div", { class: "cupom" }, [cupomInp,
       el("button", { type: "button", text: "Aplicar", onclick: async function () {
         const codigo = cupomInp.value.trim();
         if (!codigo) { estado.cupom = null; msgCupom.textContent = ""; atualizar(); return; }
@@ -638,7 +663,8 @@
 
     const obs = el("textarea", { placeholder: "Observação para a loja (opcional)", maxlength: "500" });
     corpo.appendChild(el("label", { class: "campo" }, [el("span", { text: "Observação" }), obs]));
-    corpo.appendChild(campo("cpf", "CPF na nota (opcional)", { inputmode: "numeric", maxlength: "14" }));
+    const cpf = campo("cpf", "CPF na nota (opcional)", { inputmode: "numeric", maxlength: "14" });
+    if (!doGrupo) corpo.appendChild(cpf);
     corpo.appendChild(resumo);
 
     // carrinho abandonado: com o telefone informado, a loja pode lembrar pelo WhatsApp se não finalizar
@@ -652,7 +678,7 @@
           itens: carrinho.itens.map(function (i) { return i.quantidade + "x " + C.descrever(idx, i).titulo; }) }).catch(function () {});
       }, 1500);
     }
-    if (LOJA.recuperar_carrinho) {
+    if (LOJA.recuperar_carrinho && !doGrupo) {
       f.telefone.addEventListener("input", avisarCarrinho);
       f.nome.addEventListener("change", avisarCarrinho);
       avisarCarrinho();
@@ -660,10 +686,11 @@
 
     function atualizar() {
       const taxa = estado.tipo === "ENTREGA" ? (estado.taxa || 0) : 0;
-      const t = C.totais(idx, carrinho.itens, taxa, estado.cupom ? estado.cupom.desconto : 0);
+      const t = somar(taxa, estado.cupom ? estado.cupom.desconto : 0);
       const linhas = [["Subtotal", C.reais(t.subtotal)]];
       if (estado.tipo === "ENTREGA") linhas.push(["Taxa de entrega", estado.taxa === null ? "—" : C.reais(taxa)]);
       if (t.desconto) linhas.push(["Desconto", "−" + C.reais(t.desconto)]);
+      if (doGrupo && taxa) linhas.push(["Entrega dividida por", doGrupo.pessoas.filter(function (p) { return p.qtd_itens; }).length + " pessoas"]);
       resumo.replaceChildren.apply(resumo, linhas.map(function ([a, b]) { return el("div", {}, [el("span", { text: a }), el("span", { text: b })]); })
         .concat([el("div", { class: "total" }, [el("span", { text: "Total" }), el("span", { text: C.reais(t.total) })])]));
       enviar.replaceChildren(el("span", { text: estado.enviando ? "Enviando…" : "Fazer pedido" }), el("span", { text: C.reais(t.total) }));
@@ -694,15 +721,16 @@
         agendado_para: LOJA.agendamento && estado.agendar ? estado.dia + "T" + estado.hora + ":00" + fusoLoja() : null,
         cupom_codigo: estado.cupom ? estado.cupom.codigo : "", observacao: obs.value.trim(), cpf_nota: f.cpf.value,
         troco_para_centavos: estado.pagamento === "DINHEIRO" && trocoC > 0 ? trocoC : null,
-        itens: carrinho.itens.map(function (i) {
-          return { produto_id: i.produto_id, quantidade: i.quantidade, variacao_id: i.variacao_id || null,
-            sabores: i.sabores || [], adicionais: i.adicionais || [], observacao: i.observacao || "" };
-        }),
+        itens: carrinho.itens.map(C.paraApi),
       };
       if (estado.tipo === "ENTREGA") {
         corpoPedido.endereco = Object.assign({ logradouro: f.logradouro.value.trim(), numero: f.numero.value.trim(),
           bairro: f.bairro.value.trim(), complemento: f.complemento.value.trim(), referencia: f.referencia.value.trim(),
           cep: f.cep.value, cidade: f.cidade ? f.cidade.value : "" }, estado.coords || {});
+      }
+      if (doGrupo) {
+        try { await grupo.fechar(corpoPedido); } catch (e) { estado.enviando = false; erros.textContent = e.message; atualizar(); }
+        return;
       }
       const resumoCarrinho = carrinho.itens.map(function (i) { return i.quantidade + "x " + C.descrever(idx, i).titulo; }).slice(0, 6);
       try {
@@ -793,10 +821,7 @@
       try {
         const r = await post("totem/" + encodeURIComponent(TOTEM.token) + "/pedidos/", {
           tipo_atendimento: tipo, nome_cliente: nome.value.trim(), pagar_pix: pagamento === "PIX",
-          itens: carrinho.itens.map(function (i) {
-            return { produto_id: i.produto_id, quantidade: i.quantidade, variacao_id: i.variacao_id || null,
-              sabores: i.sabores || [], adicionais: i.adicionais || [], observacao: i.observacao || "" };
-          }),
+          itens: carrinho.itens.map(C.paraApi),
         });
         carrinho.limpar();
         fecharFolha();
@@ -826,12 +851,189 @@
     passo();
   }
 
+  // ----------------------------------------------------------- pedido em grupo
+  const grupo = !GRUPO ? null : (function () {
+    const url = "grupos/" + encodeURIComponent(GRUPO.token) + "/";
+    const LS = "apfood_grupo_" + GRUPO.token;
+    let eu = null, g = null, tela = null, pix = null, salvarEm = null, pronta = false, ultimoSalvo = "";
+    try { eu = localStorage.getItem(LS); } catch (e) { eu = null; }
+    const faixa = el("div", { class: "faixa-grupo", role: "status" });
+    const link = location.origin + location.pathname;
+
+    async function agir(corpo) { g = await post(url, Object.assign({ eu: eu }, corpo)); if (g.pix) pix = g.pix; pintar(); return g; }
+    async function atualizar() {
+      try {
+        const r = await fetch(API + url + (eu ? "?eu=" + encodeURIComponent(eu) : ""), { headers: { Accept: "application/json" } });
+        if (r.ok) { g = await r.json(); pintar(); }
+      } catch (e) { /* sem rede: tenta no próximo ciclo */ }
+    }
+    function convidar() {
+      const texto = "Vamos pedir juntos na " + LOJA.nome + "? Escolha o seu por aqui: " + link;
+      if (navigator.share) navigator.share({ title: LOJA.nome, text: texto }).catch(function () {});
+      else window.open("https://wa.me/?text=" + encodeURIComponent(texto), "_blank", "noopener");
+    }
+    async function salvar(terminei) {
+      clearTimeout(salvarEm);
+      try {
+        ultimoSalvo = JSON.stringify(carrinho.itens);
+        await agir({ acao: "itens", itens: carrinho.itens.map(C.paraApi), pronto: !!terminei });
+        if (terminei) abrir();
+      } catch (e) { aviso(e.message); }
+    }
+    function aviso(t) { const a = el("div", { class: "aviso", role: "alert", text: t }); $("#topo").appendChild(a); setTimeout(function () { a.remove(); }, 6000); }
+
+    function pedirNome() {
+      const nome = el("input", { maxlength: "40", autocomplete: "given-name", placeholder: "Como o grupo conhece você" });
+      nome.value = (perfil().nome || "").split(" ")[0] || "";
+      const erros = el("p", { class: "erros", role: "alert" });
+      const btn = el("button", { class: "btn", style: "justify-content:center", text: "Entrar no grupo", onclick: async function () {
+        btn.disabled = true; erros.textContent = "";
+        try {
+          const r = await post(url, { acao: "entrar", nome: nome.value });
+          eu = r.participante; g = r;
+          try { localStorage.setItem(LS, eu); } catch (e) { /* modo privado */ }
+          fecharFolha(); pintar();
+        } catch (e) { erros.textContent = e.message; btn.disabled = false; }
+      } });
+      abrirFolha("Pedido em grupo", el("div", { class: "corpo" }, [
+        el("p", { text: "Cada pessoa escolhe o seu e paga a sua parte. Os outros veem seu nome e o valor, nada mais." }),
+        el("label", { class: "campo" }, [el("span", { text: "Seu nome" }), nome])]), [btn, erros]);
+    }
+
+    function linhas() {
+      return g.pessoas.map(function (p) {
+        const situacao = p.pago ? "✓ pago" : g.status === "ENVIADO" ? "" : p.pronto ? "✓ pronto" : p.qtd_itens ? "escolhendo…" : "ainda não escolheu";
+        return el("div", { class: "item-car" }, [
+          el("div", { class: "txt" }, [el("b", { text: p.nome + (p.eu ? " (você)" : "") }), el("small", { text: [p.qtd_itens ? p.qtd_itens + (p.qtd_itens > 1 ? " itens" : " item") : "", situacao].filter(Boolean).join(" · ") })]),
+          el("div", { text: C.reais(p.total_centavos) }),
+          p.id && !p.dono && g.status === "ABERTO" ? el("button", { type: "button", class: "mini", "aria-label": "Tirar " + p.nome, text: "✕", onclick: async function () {
+            if (!confirm("Tirar " + p.nome + " do pedido?")) return;
+            try { await agir({ acao: "remover", participante: p.id }); } catch (e) { aviso(e.message); }
+          } }) : null]);
+      });
+    }
+
+    function blocoPagar() {
+      const minha = g.eu.total_centavos, paguei = g.pessoas.some(function (p) { return p.eu && p.pago; });
+      if (!minha) return el("p", { text: "Você não tem itens neste pedido." });
+      if (paguei) return el("p", { class: "ok", text: "✓ Sua parte está paga. Agora é só esperar!" });
+      if (g.pedido.pago) return el("p", { class: "ok", text: "✓ O pedido já está pago." });
+      if (!LOJA.pix_online) return el("p", { text: "Sua parte: " + C.reais(minha) + ". O pagamento é na entrega ou retirada." });
+      const caixa = el("div", { class: "qr" });
+      const mostrar = function () {
+        const copiar = el("button", { type: "button", class: "btn", style: "justify-content:center", text: "Copiar código Pix", onclick: async function () {
+          try { await navigator.clipboard.writeText(pix.qr_code); copiar.textContent = "Copiado ✓"; } catch (e) { copiar.textContent = "Selecione o código acima"; }
+        } });
+        caixa.replaceChildren(el("b", { text: "Sua parte: " + C.reais(pix.valor_centavos) }),
+          pix.qr_code_base64 ? el("img", { src: "data:image/png;base64," + pix.qr_code_base64, alt: "QR Code Pix" }) : null,
+          el("div", { class: "copia", text: pix.qr_code }), copiar);
+      };
+      if (pix) { mostrar(); return caixa; }
+      const erros = el("p", { class: "erros", role: "alert" });
+      const btn = el("button", { type: "button", class: "btn", style: "justify-content:center", text: "Pagar minha parte: " + C.reais(minha), onclick: async function () {
+        btn.disabled = true;
+        try { await agir({ acao: "pix" }); } catch (e) { btn.disabled = false; erros.textContent = e.message; }
+      } });
+      caixa.append(btn, erros);
+      return caixa;
+    }
+
+    function conteudo() {
+      const dono = g.eu && g.eu.dono, corpo = [];
+      if (g.status === "ENCERRADO") return [el("p", { text: "Este pedido em grupo foi encerrado." }), el("a", { class: "btn secundario", href: "/" + LOJA.slug + "/", text: "Ver o cardápio" })];
+      if (g.status === "ENVIADO") {
+        corpo.push(el("p", { class: "ok", text: "Pedido #" + (g.pedido.numero || "") + " enviado para a loja." }));
+        if (["CANCELADO", "RECUSADO"].includes(g.pedido.status)) corpo.push(el("p", { class: "erros", text: "O pedido foi cancelado pela loja." }));
+        else if (g.eu) corpo.push(blocoPagar());
+        if (g.pedido.acompanhar) corpo.push(el("a", { class: "btn secundario", style: "margin:10px 0", href: g.pedido.acompanhar, text: "Acompanhar o pedido" }));
+      }
+      corpo.push.apply(corpo, linhas());
+      corpo.push(el("div", { class: "resumo" }, el("div", { class: "total" }, [el("span", { text: "Total" }), el("span", { text: C.reais(g.pedido ? g.pedido.total_centavos : g.subtotal_centavos) })])));
+      if (g.status === "ABERTO" && g.eu) {
+        corpo.push(el("button", { type: "button", class: "btn secundario", text: "👥 Convidar pelo link", onclick: convidar }));
+        if (dono) {
+          const faltam = g.pessoas.filter(function (p) { return !p.pronto; }).length;
+          corpo.push(el("button", { type: "button", class: "btn", style: "margin-top:10px;justify-content:center", disabled: !g.subtotal_centavos,
+            text: faltam ? "Fechar pedido (" + faltam + " ainda sem terminar)" : "Fechar pedido", onclick: function () { tela = null; abrirCheckout(g); } }));
+          corpo.push(el("button", { type: "button", class: "btn secundario", style: "margin-top:10px", text: "Cancelar o grupo", onclick: async function () {
+            if (!confirm("Cancelar o pedido em grupo para todos?")) return;
+            try { await agir({ acao: "cancelar" }); } catch (e) { aviso(e.message); }
+          } }));
+        } else corpo.push(el("p", { class: "ok", text: "Quando todos terminarem, quem criou o grupo fecha o pedido e você paga a sua parte aqui." }));
+      }
+      return corpo;
+    }
+    function abrir() {
+      if (!g) return;
+      if (!g.eu && g.status === "ABERTO") { pedirNome(); return; }
+      tela = el("div", { class: "corpo" }, conteudo());
+      abrirFolha("Pedido em grupo", tela);
+    }
+    function pintar() {
+      if (!g) return;
+      const n = g.pessoas.length;
+      faixa.replaceChildren(el("div", {}, [el("strong", { text: "👥 Pedido em grupo · " + n + (n > 1 ? " pessoas" : " pessoa") }),
+        el("div", { text: g.status === "ABERTO" ? "Escolha o seu e toque em “Terminei de escolher”." : g.status === "ENVIADO" ? "Pedido enviado: veja a sua parte." : "Este grupo foi encerrado." })]),
+        el("button", { type: "button", class: "btn secundario", text: "Ver o grupo", onclick: abrir }));
+      if (tela && tela.isConnected) tela.replaceChildren.apply(tela, conteudo());
+    }
+    return {
+      salvar: salvar,
+      mudou: function () {  // guarda a escolha no servidor um instante depois de mexer
+        if (!pronta || !g || !g.eu || g.status !== "ABERTO" || JSON.stringify(carrinho.itens) === ultimoSalvo) return;
+        clearTimeout(salvarEm);
+        salvarEm = setTimeout(function () { salvar(false); }, 1200);
+      },
+      fechar: async function (dados) {
+        const r = await post(url + "fechar/", Object.assign({}, dados, { eu: eu }));
+        g = r; estado.enviando = false; carrinho.limpar(); renderBarra(); abrir();
+      },
+      iniciar: async function () {
+        $("#topo").appendChild(faixa);
+        await atualizar();
+        if (g && g.status !== "ABERTO") carrinho.limpar();
+        else if (g && g.eu && !carrinho.itens.length && g.eu.itens.length) { carrinho.itens = g.eu.itens; carrinho.salvar(); carrinho.sanear(idx); }
+        ultimoSalvo = JSON.stringify(carrinho.itens);
+        pronta = true;
+        renderBarra();
+        if (g && (!g.eu || g.status !== "ABERTO")) abrir();
+        setInterval(function () { if (!document.hidden) atualizar(); }, 6000);
+      },
+    };
+  })();
+
+  /** Convite no topo do cardápio normal. */
+  function botaoGrupo() {
+    return el("button", { type: "button", class: "aviso criar-grupo", text: "👥 Pedir em grupo: cada um escolhe e paga o seu", onclick: function () {
+      const nome = el("input", { maxlength: "40", autocomplete: "given-name" });
+      nome.value = (perfil().nome || "").split(" ")[0] || "";
+      const erros = el("p", { class: "erros", role: "alert" });
+      const btn = el("button", { class: "btn", style: "justify-content:center", text: "Criar grupo", onclick: async function () {
+        btn.disabled = true; erros.textContent = "";
+        try {
+          const r = await post("grupos/", { nome: nome.value });
+          try {
+            localStorage.setItem("apfood_grupo_" + r.token, r.participante);
+            if (carrinho.itens.length) { localStorage.setItem("apfood_carrinho_" + LOJA.slug + ":grupo:" + r.token, JSON.stringify(carrinho.itens)); carrinho.limpar(); }
+          } catch (e) { /* modo privado */ }
+          location.href = r.url;
+        } catch (e) { erros.textContent = e.message; btn.disabled = false; }
+      } });
+      abrirFolha("Pedir em grupo", el("div", { class: "corpo" }, [
+        el("p", { text: "Você cria o grupo e manda o link. Cada pessoa escolhe o seu no próprio celular, você fecha o pedido e a entrega é dividida." }),
+        el("label", { class: "campo" }, [el("span", { text: "Seu nome" }), nome])]), [btn, erros]);
+    } });
+  }
+
   // ------------------------------------------------------------------- início
   renderTopo();
-  if (MESA) $("#topo").appendChild(faixaMesa()); else if (TOTEM) iniciarTotem(); else renderMeusPedidos();
+  if (GRUPO) { /* a faixa do grupo entra depois do cardápio */ } else if (MESA) $("#topo").appendChild(faixaMesa()); else if (TOTEM) iniciarTotem(); else {
+    renderMeusPedidos();
+    if (LOJA.grupo && LOJA.aberta) $("#topo").appendChild(botaoGrupo());
+  }
   renderCardapio("");
   const removidos = carrinho.sanear(idx);
-  renderBarra();
+  if (GRUPO) grupo.iniciar(); else renderBarra();
   if (removidos) $("#topo").appendChild(el("div", { class: "aviso", text: removidos + " item(ns) do seu carrinho saíram do cardápio e foram removidos." }));
   let tBusca = null;
   $("#busca").addEventListener("input", function (e) { clearTimeout(tBusca); tBusca = setTimeout(function () { renderCardapio(e.target.value); }, 150); });

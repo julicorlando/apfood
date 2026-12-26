@@ -24,6 +24,7 @@ const ROTAS = [
   ["/insumos", "Insumos", "🥬", "Cardápio", temLoja, "cadastros", "insumos"],
 
   ["/clientes", "Clientes", "👥", "Clientes e entrega", temLoja, "cadastros", "clientes"],
+  ["/fiado", "Fiado", "📒", "Clientes e entrega", () => temLoja() && ehGerente(), "fiado", "fiado"],
   ["/entregadores", "Entregadores", "🛵", "Clientes e entrega", temLoja, "cadastros", "entregadores"],
   ["/zonas", "Zonas de entrega", "📍", "Clientes e entrega", temLoja, "cadastros", "zonas"],
   ["/cupons", "Cupons", "🏷️", "Clientes e entrega", temLoja, "cadastros", "cupons"],
@@ -33,6 +34,7 @@ const ROTAS = [
 
   ["/estoque", "Estoque", "📦", "Estoque e compras", () => temLoja() && ehGerente(), "gestao", "estoque"],
   ["/lista-compras", "Lista de compras", "📝", "Estoque e compras", () => temLoja() && ehGerente(), "novidades", "listaCompras"],
+  ["/previsao", "Previsão de produção", "🔮", "Estoque e compras", () => temLoja() && ehGerente(), "novidades", "previsao"],
   ["/compras", "Compras", "🛒", "Estoque e compras", () => temLoja() && ehGerente(), "gestao", "compras"],
   ["/fornecedores", "Fornecedores", "🚚", "Estoque e compras", temLoja, "cadastros", "fornecedores"],
 
@@ -107,6 +109,7 @@ const modulos = {
   config: () => import("./paginas/config.js"),
   plataforma: () => import("./paginas/plataforma.js"),
   novidades: () => import("./paginas/novidades.js"),
+  fiado: () => import("./paginas/fiado.js"),
 };
 
 const $ = (id) => document.getElementById(id);
@@ -267,6 +270,7 @@ async function iniciar() {
     if (ev.tipo === "pedido.lembrete") { bipe(); aviso(`⏰ Pedido agendado #${ev.numero} para as ${ev.hora}: hora de começar o preparo.`, "ok"); }
     if (ev.tipo === "reserva.nova") { bipe(); aviso(`📅 Nova reserva: ${ev.nome}, ${ev.pessoas} pessoa(s) — ${ev.quando}.`, "ok"); }
     if (ev.tipo === "repasse.enviado") { bipe(); aviso(`💵 ${ev.entregador} informou o repasse de ${dinheiro(ev.valor_centavos)}. Confira em Caixa.`, "ok"); }
+    if (ev.tipo === "fiado.recebido") aviso(`📒 ${ev.cliente} pagou ${dinheiro(ev.valor_centavos)} do fiado no Pix.`, "ok");
     if (ev.tipo === "pagamento.entregador") aviso(`💵 ${ev.entregador} recebeu ${dinheiro(ev.valor_centavos)} em dinheiro no pedido #${ev.numero}.`, "ok");
     if (ev.tipo === "pedido.avaliado") aviso(`⭐ Pedido #${ev.numero} avaliado com ${ev.nota} estrela${ev.nota > 1 ? "s" : ""}.`, "ok");
   });

@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from . import entregador, gestao, novidades, publico, relatorios, sync, views, webhooks
+from . import entregador, fiado, gestao, novidades, publico, relatorios, sync, views, webhooks
 
 r = DefaultRouter()
 for prefixo, vs in [
@@ -44,6 +44,10 @@ urlpatterns = [
     path("acertos-entregador/", relatorios.AcertoEntregadoresView.as_view()),
     path("acertos-entregador/<uuid:pk>/recibo/", relatorios.ReciboAcertoView.as_view()),
     path("repasses-entregador/", relatorios.RepassesEntregadorView.as_view()),
+    path("fiado/", fiado.FiadoView.as_view()),
+    path("fiado/<uuid:pk>/", fiado.FiadoClienteView.as_view()),
+    path("fiado/<uuid:pk>/<str:acao>/", fiado.FiadoAcaoView.as_view()),
+    path("relatorios/previsao/", novidades.PrevisaoView.as_view()),
     path("combos/", novidades.CombosView.as_view()),
     path("combos/<uuid:pk>/", novidades.ComboView.as_view()),
     path("estoque/lista-compras/", novidades.ListaComprasView.as_view()),
@@ -81,6 +85,10 @@ urlpatterns = [
     path("publico/pedidos/<str:token>/", publico.AcompanharPedidoView.as_view()),
     path("publico/lojas/<slug:slug>/reservas/", publico.ReservaPublicaView.as_view()),
     path("publico/lojas/<slug:slug>/totem/<str:token>/pedidos/", publico.TotemPedidoView.as_view()),
+    path("publico/lojas/<slug:slug>/grupos/", publico.GruposView.as_view()),
+    path("publico/lojas/<slug:slug>/grupos/<str:token>/", publico.GrupoView.as_view()),
+    path("publico/lojas/<slug:slug>/grupos/<str:token>/fechar/", publico.GrupoFecharView.as_view()),
+    path("publico/fiado/<str:token>/", publico.FiadoPublicoView.as_view()),
     path("publico/lojas/", publico.LojasPublicasView.as_view()),
     path("publico/lojas/<slug:slug>/mesa/<str:token>/", publico.MesaPublicaView.as_view()),
     path("publico/lojas/<slug:slug>/mesa/<str:token>/pedidos/", publico.PedidoMesaView.as_view()),

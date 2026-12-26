@@ -143,7 +143,7 @@ def _pagamento(loja, u, p, **alvo):
         usuario=u, forma=FormaPagamento(d["forma"]), valor_centavos=d["valor_centavos"],
         valor_recebido_centavos=d.get("valor_recebido_centavos"), bandeira=d["bandeira"],
         referencia_externa=d["referencia_externa"], pago_online=d["pago_online"], id=d.get("id"),
-        pagador=d.get("pagador", ""), **alvo,
+        pagador=d.get("pagador", ""), cliente_id=d.get("cliente_id"), **alvo,
     )
     return {"id": str(pg.id), "troco_centavos": pg.troco_centavos}
 

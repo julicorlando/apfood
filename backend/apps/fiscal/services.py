@@ -5,6 +5,7 @@ senão, COMPROVANTE NÃO FISCAL (cupom) para impressão.
 """
 
 import logging
+from decimal import Decimal
 
 from apfood_core import cupom
 from apfood_core.enums import ModeloDocumentoFiscal, StatusNotaFiscal, StatusPagamento
@@ -14,6 +15,7 @@ from django.utils import timezone
 from apps.core.excecoes import ErroNegocio
 from apps.integracoes.tarefas import enfileirar, executor
 
+from . import ibscbs
 from .models import ConfiguracaoFiscal, NotaFiscal
 
 log = logging.getLogger(__name__)
@@ -188,11 +190,20 @@ def _itens_fiscais(pedido) -> list[dict]:
     out = []
     for i in pedido.itens.select_related("produto"):
         p = i.produto
+        fiscal = {"cclasstrib": p.ibs_cbs_cclasstrib if p else "", "reducao": p.ibs_cbs_reducao if p else None}
+        if i.peso_gramas:  # venda por quilo: quantidade em kg e unitário que fecha com o total
+            kg = Decimal(i.peso_gramas * i.quantidade) / 1000
+            out.append({"codigo": (p.codigo or str(p.id)[:8]) if p else "AVULSO", "descricao": i.nome_produto,
+                        "ncm": p.ncm if p else "", "cfop": p.cfop if p else "5102", "cest": p.cest if p else "",
+                        "origem": p.origem if p else 0, "cst_csosn": p.cst_csosn if p else "", "unidade": "KG",
+                        "quantidade": kg, "unitario": f"{Decimal(i.total_centavos) / 100 / kg:.10f}",
+                        "unitario_centavos": i.preco_unitario_centavos, "total_centavos": i.total_centavos, **fiscal})
+            continue
         unit = i.total_centavos // i.quantidade if i.quantidade else i.total_centavos
         out.append({"codigo": (p.codigo or str(p.id)[:8]) if p else "AVULSO", "descricao": i.nome_produto,
                     "ncm": p.ncm if p else "", "cfop": p.cfop if p else "5102", "cest": p.cest if p else "",
                     "origem": p.origem if p else 0, "cst_csosn": p.cst_csosn if p else "",
-                    "quantidade": i.quantidade, "unitario_centavos": unit, "total_centavos": unit * i.quantidade})
+                    "quantidade": i.quantidade, "unitario_centavos": unit, "total_centavos": unit * i.quantidade, **fiscal})
     # diferença de arredondamento (unitário × qtd) vai no último item
     if out:
         dif = sum(i.total_centavos for i in pedido.itens.all()) - sum(i["total_centavos"] for i in out)
@@ -225,14 +236,16 @@ def emitir_nfce(pedido, *, cpf: str = "") -> NotaFiscal:
         provedor="focusnfe", referencia_provedor=f"apf-{str(pedido.id)[:8]}-{pedido.notas_fiscais.count() + 1}",
         serie=cfg.serie,
     )
+    itens = _itens_fiscais(pedido)
     dados = montar_nfce(
-        itens=_itens_fiscais(pedido), pagamentos=[{"forma": p.forma, "valor_centavos": p.valor_centavos} for p in pagos],
+        itens=itens, pagamentos=[{"forma": p.forma, "valor_centavos": p.valor_centavos} for p in pagos],
         desconto_centavos=pedido.desconto_centavos,
         outras_centavos=pedido.taxa_entrega_centavos + pedido.acrescimo_centavos,
         cnpj_emitente="".join(c for c in (integ.configuracao.get("cnpj_emitente") or pedido.loja.cnpj or "") if c.isdigit()),
         cpf=cpf if len(cpf) == 11 else "", entrega=pedido.tipo_atendimento == "ENTREGA", config=integ.configuracao,
         data_emissao=timezone.localtime().isoformat(timespec="seconds"),
     )
+    ibscbs.aplicar(dados, itens, cfg, timezone.localdate())
     try:
         resp = FocusNFe(integ.obter_credenciais()["token"], cfg.ambiente).emitir_nfce(nota.referencia_provedor, dados)
         aplicar_retorno(nota, resp)
@@ -266,9 +279,10 @@ def emitir_nfe(pedido, destinatario: dict) -> NotaFiscal:
     for campo in ("documento", "nome", "logradouro", "bairro", "municipio", "uf", "cep"):
         if not (destinatario.get(campo) or "").strip():
             raise ErroNegocio(f"destinatário: informe {campo}", "destinatario")
+    itens = _itens_fiscais(pedido)
     try:
         dados = montar_nfe(
-            itens=_itens_fiscais(pedido),
+            itens=itens,
             pagamentos=[{"forma": p.forma, "valor_centavos": p.valor_centavos} for p in pagos],
             desconto_centavos=pedido.desconto_centavos,
             outras_centavos=pedido.taxa_entrega_centavos + pedido.acrescimo_centavos,
@@ -279,6 +293,7 @@ def emitir_nfe(pedido, destinatario: dict) -> NotaFiscal:
         )
     except ValueError as exc:
         raise ErroNegocio(str(exc), "destinatario") from exc
+    ibscbs.aplicar(dados, itens, cfg, timezone.localdate())
     doc = "".join(c for c in destinatario["documento"] if c.isdigit())
     nota = NotaFiscal.objects.create(
         loja=pedido.loja, pedido=pedido, modelo=ModeloDocumentoFiscal.NFE, ambiente=cfg.ambiente,

@@ -274,6 +274,10 @@ class ClienteViewSet(CadastroViewSet):
         cliente = clientes_srv.anonimizar(self.get_object())
         return Response(s.ClienteSerializer(cliente).data)
 
+    def perform_destroy(self, instance):
+        clientes_srv.exigir_sem_divida(instance)
+        super().perform_destroy(instance)
+
     def perform_create(self, serializer):
         serializer.save(loja=self.get_loja())
 
@@ -333,7 +337,7 @@ def pedido_in(dados: dict, loja, request=None) -> pedidos_srv.PedidoIn:
             variacao_id=str(i["variacao_id"]) if i.get("variacao_id") else None,
             sabores=[str(x) for x in i.get("sabores", [])],
             adicionais=[pedidos_srv.AdicionalIn(str(a["adicional_id"]), a["quantidade"]) for a in i.get("adicionais", [])],
-            observacao=i.get("observacao", ""),
+            observacao=i.get("observacao", ""), peso_gramas=i.get("peso_gramas"),
         )
         for i in dados["itens"]
     ]
@@ -406,7 +410,7 @@ class PedidoViewSet(EscopoLojaMixin, mixins.ListModelMixin, mixins.RetrieveModel
             usuario=request.user, pedido=self.get_object(), forma=FormaPagamento(d["forma"]),
             valor_centavos=d["valor_centavos"], valor_recebido_centavos=d.get("valor_recebido_centavos"),
             bandeira=d["bandeira"], referencia_externa=d["referencia_externa"], pago_online=d["pago_online"],
-            id=d.get("id"),
+            id=d.get("id"), cliente_id=d.get("cliente_id"),
         )
         return Response(s.PagamentoOut(pg).data, status=status.HTTP_201_CREATED)
 
@@ -687,7 +691,7 @@ class ComandaViewSet(EscopoLojaMixin, mixins.ListModelMixin, mixins.RetrieveMode
             usuario=request.user, comanda=self.get_object(), forma=FormaPagamento(d["forma"]),
             valor_centavos=d["valor_centavos"], valor_recebido_centavos=d.get("valor_recebido_centavos"),
             bandeira=d["bandeira"], referencia_externa=d["referencia_externa"], id=d.get("id"),
-            pagador=d.get("pagador", ""),
+            pagador=d.get("pagador", ""), cliente_id=d.get("cliente_id"),
         )
         return Response(s.PagamentoOut(pg).data, status=status.HTTP_201_CREATED)
 

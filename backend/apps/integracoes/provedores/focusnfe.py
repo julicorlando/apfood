@@ -25,6 +25,7 @@ HOSTS = {AmbienteFiscal.HOMOLOGACAO: "https://homologacao.focusnfe.com.br",
 TPAG = {
     FormaPagamento.DINHEIRO: "01", FormaPagamento.CARTAO_CREDITO: "03", FormaPagamento.CARTAO_DEBITO: "04",
     FormaPagamento.VOUCHER: "11", FormaPagamento.PIX: "17", FormaPagamento.MARKETPLACE: "99",
+    FormaPagamento.FIADO: "05",  # crédito loja
     FormaPagamento.OUTRO: "99",
 }
 
@@ -87,10 +88,10 @@ def montar_nfce(*, itens: list[dict], pagamentos: list[dict], desconto_centavos:
         item = {
             "numero_item": n, "codigo_produto": i["codigo"][:60], "descricao": i["descricao"][:120],
             "codigo_ncm": i.get("ncm") or "21069090", "cfop": i.get("cfop") or "5102",
-            "unidade_comercial": "UN", "quantidade_comercial": f"{qtd:.4f}",
-            "valor_unitario_comercial": _reais(i["unitario_centavos"]), "valor_bruto": _reais(i["total_centavos"]),
-            "unidade_tributavel": "UN", "quantidade_tributavel": f"{qtd:.4f}",
-            "valor_unitario_tributavel": _reais(i["unitario_centavos"]),
+            "unidade_comercial": i.get("unidade", "UN"), "quantidade_comercial": f"{qtd:.4f}",
+            "valor_unitario_comercial": i.get("unitario") or _reais(i["unitario_centavos"]), "valor_bruto": _reais(i["total_centavos"]),
+            "unidade_tributavel": i.get("unidade", "UN"), "quantidade_tributavel": f"{qtd:.4f}",
+            "valor_unitario_tributavel": i.get("unitario") or _reais(i["unitario_centavos"]),
             "icms_origem": str(i.get("origem") or 0), "icms_situacao_tributaria": i.get("cst_csosn") or "102",
             "pis_situacao_tributaria": config.get("pis_cst", "07"),
             "cofins_situacao_tributaria": config.get("cofins_cst", "07"),

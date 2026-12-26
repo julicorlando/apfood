@@ -102,6 +102,8 @@ def consumo_do_pedido(pedido) -> dict[str, Decimal]:
     )
     for item in itens:
         qtd = Decimal(item.quantidade)
+        if item.peso_gramas:  # venda por quilo: a ficha técnica e o saldo são por kg
+            qtd = qtd * item.peso_gramas / 1000
         fator_var = item.variacao.fator_insumos if item.variacao_id else Decimal("1")
         sabores = [s for s in item.sabores.all() if s.produto_id]
         if sabores:
@@ -113,7 +115,7 @@ def consumo_do_pedido(pedido) -> dict[str, Decimal]:
                     ficha(s.produto, qtd * fator_var * parte)
         elif item.produto_id:
             if item.produto.controla_estoque:
-                consumo[str(item.produto_id)] += qtd
+                consumo[str(item.produto_id)] += qtd * (1000 if item.peso_gramas and item.produto.unidade == "G" else 1)
             if item.produto.baixar_insumos:
                 ficha(item.produto, qtd * fator_var)
             for ci in item.produto.componentes.select_related("produto"):  # combo: baixa cada item dele
@@ -125,7 +127,7 @@ def consumo_do_pedido(pedido) -> dict[str, Decimal]:
         for ad in item.adicionais.all():
             a = ad.adicional
             if a and a.insumo_id and a.quantidade_insumo and a.insumo.controla_estoque:
-                consumo[str(a.insumo_id)] += a.quantidade_insumo * ad.quantidade * qtd
+                consumo[str(a.insumo_id)] += a.quantidade_insumo * ad.quantidade * item.quantidade
     return {k: v.quantize(Decimal("0.001")) for k, v in consumo.items() if v}
 
 

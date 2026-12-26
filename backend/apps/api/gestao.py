@@ -63,6 +63,19 @@ class LojaGestaoSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("endereço reservado pelo sistema, escolha outro")
         return v
 
+    def validate_google_avaliacao_url(self, v):
+        from urllib.parse import urlsplit
+
+        if not v:
+            return ""
+        u = urlsplit(v)
+        host = (u.hostname or "").lower()
+        google = (host in ("g.page", "goo.gl", "maps.app.goo.gl") or host == "google.com" or host.endswith(".google.com")
+                  or host.endswith(".google.com.br") or host == "google.com.br")
+        if u.scheme != "https" or not google:
+            raise serializers.ValidationError("cole o link do Google (Perfil da Empresa → Pedir avaliações)")
+        return v
+
     def validate_cor_primaria(self, v):
         if v and (len(v) != 7 or not v.startswith("#")):
             raise serializers.ValidationError("use o formato #RRGGBB")
@@ -397,6 +410,19 @@ class IntegracaoViewSet(EscopoLojaMixin, viewsets.ModelViewSet):
 # Configuração fiscal (uma por loja)
 # =============================================================================
 class ConfiguracaoFiscalSerializer(serializers.ModelSerializer):
+    ibs_cbs_pendencias = serializers.SerializerMethodField()
+
+    def get_ibs_cbs_pendencias(self, cfg):
+        """O que falta hoje e o que vai faltar no primeiro dia obrigatório do Simples."""
+        from django.utils import timezone
+
+        from apps.fiscal import ibscbs
+
+        dia = timezone.localdate()
+        if cfg.regime_tributario != "NORMAL":
+            dia = max(dia, ibscbs.OBRIGATORIO_SIMPLES)
+        return ibscbs.pendencias(cfg, dia)
+
     class Meta:
         model = ConfiguracaoFiscal
         exclude = ["loja"]

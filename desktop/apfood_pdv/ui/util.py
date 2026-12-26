@@ -13,7 +13,7 @@ STATUS = {"PENDENTE": "Aguardando aceite", "RECEBIDO": "Recebido", "EM_PREPARO":
           "SAIU_PARA_ENTREGA": "Saiu p/ entrega", "CONCLUIDO": "Concluído", "CANCELADO": "Cancelado",
           "RECUSADO": "Recusado"}
 CANAIS = {"ONLINE": "Online", "BALCAO": "Balcão", "DELIVERY": "Delivery", "MESA": "Mesa", "MARKETPLACE": "iFood"}
-FORMAS = {"DINHEIRO": "Dinheiro", "PIX": "Pix", "CARTAO_CREDITO": "Crédito", "CARTAO_DEBITO": "Débito",
+FORMAS = {"FIADO": "Fiado", "DINHEIRO": "Dinheiro", "PIX": "Pix", "CARTAO_CREDITO": "Crédito", "CARTAO_DEBITO": "Débito",
           "VOUCHER": "Vale-refeição", "MARKETPLACE": "Pago no app", "OUTRO": "Outro"}
 
 

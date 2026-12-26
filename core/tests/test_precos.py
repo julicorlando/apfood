@@ -60,3 +60,10 @@ def test_custo_medio():
     assert custo_medio_ponderado(Decimal("10"), 500, Decimal("10"), 700) == 600
     assert custo_medio_ponderado(Decimal("-2"), 500, Decimal("10"), 700) == 700
     assert custo_medio_ponderado(Decimal("0"), None, Decimal("1"), 900) == 900
+
+
+def test_preco_do_peso():
+    from apfood_core.precos import preco_do_peso, texto_peso
+
+    assert preco_do_peso(6990, 432) == 3020 and preco_do_peso(1000, 1) == 1 and preco_do_peso(500, 1) == 1
+    assert texto_peso(432) == "0,432 kg" and texto_peso(12050) == "12,050 kg"

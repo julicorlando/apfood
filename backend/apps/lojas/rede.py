@@ -97,7 +97,8 @@ def replicar(origem, destino, *, somente_precos: bool = False) -> dict:
                 imagem=p.imagem.name if p.imagem else "", codigo=p.codigo, gtin=p.gtin, preco_centavos=p.preco_centavos,
                 custo_centavos=p.custo_centavos, ativo=p.ativo, disponivel_online=p.disponivel_online, ordem=p.ordem,
                 ncm=p.ncm, cest=p.cest, cfop=p.cfop, origem=p.origem, cst_csosn=p.cst_csosn, aliquota_icms=p.aliquota_icms,
-                unidade=p.unidade)
+                unidade=p.unidade, vendido_por_peso=p.vendido_por_peso,
+                ibs_cbs_cclasstrib=p.ibs_cbs_cclasstrib, ibs_cbs_reducao=p.ibs_cbs_reducao)
             cont["produtos_novos"] += 1
             for v in p.variacoes.ativos():
                 ProdutoVariacao.objects.create(produto=pd, nome=v.nome, preco_centavos=v.preco_centavos,

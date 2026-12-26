@@ -7,10 +7,12 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
-    QLabel,
+    QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QPushButton, QRadioButton, QScrollArea, QSplitter, QStackedWidget,
     QTableWidget, QVBoxLayout, QWidget,
 )
+
+from apfood_core.precos import texto_peso
 
 from ...api import ErroApi, SemConexao
 from ..dialogos import DialogoEscolha, DialogoItem, DialogoPagamento
@@ -310,6 +312,12 @@ class PaginaVenda(QWidget):
             item, descricao = d.item(), d.descricao()
         item = item or {"produto_id": produto["id"], "quantidade": 1, "adicionais": [], "sabores": [],
                         "variacao_id": None, "observacao": ""}
+        if produto.get("vendido_por_peso") and not item.get("peso_gramas"):
+            kg, ok = QInputDialog.getDouble(self, produto["nome"], "Peso em kg (como aparece na balança):", 0, 0, 100, 3)
+            if not ok or kg <= 0:
+                return
+            item["peso_gramas"] = round(kg * 1000)
+            descricao += f" ({texto_peso(item['peso_gramas'])})"
         self.carrinho.append({"item": item, "descricao": descricao, "setor": self._setor_do_produto(produto),
                               "total": self.ctx.pdv.precificar_item(item, self.modo)})
         self._atualizar_carrinho()
@@ -319,6 +327,8 @@ class PaginaVenda(QWidget):
         if r < 0:
             return
         linha = self.carrinho[r]
+        if linha["item"].get("peso_gramas"):
+            return  # cada pesagem é uma linha
         linha["item"]["quantidade"] = max(1, linha["item"]["quantidade"] + delta)
         linha["total"] = self.ctx.pdv.precificar_item(linha["item"], self.modo)
         self._atualizar_carrinho()

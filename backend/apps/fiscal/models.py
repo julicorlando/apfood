@@ -6,6 +6,7 @@ CSC ficam cadastrados NO PROVEDOR — o ApFood não guarda certificado.
 """
 
 from apfood_core.enums import AmbienteFiscal, ModeloDocumentoFiscal, RegimeTributario, StatusNotaFiscal
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.db.models import Q
 
@@ -34,6 +35,27 @@ class ConfiguracaoFiscal(ModeloBase):
         default=False, help_text="emite ao concluir o pedido; senão, só quando o operador pedir"
     )
     informacoes_complementares = models.TextField(blank=True)
+    # Reforma tributária (IBS/CBS). Regras em apps.fiscal.ibscbs; os códigos e alíquotas são definidos com o contador.
+    ibs_cbs_ativo = models.BooleanField(default=False, help_text="informa IBS e CBS nas notas")
+    ibs_cbs_cclasstrib = models.CharField(
+        max_length=6, default="200047", validators=[RegexValidator(r"^\d{6}$", "use os 6 números do código")],
+        help_text="padrão dos produtos; 200047 = bares e restaurantes")
+    ibs_cbs_reducao = models.DecimalField(max_digits=5, decimal_places=2, default=40,
+                                          validators=[MinValueValidator(0), MaxValueValidator(100)])
+    cbs_aliquota = models.DecimalField(max_digits=6, decimal_places=4, null=True, blank=True,
+                                       validators=[MinValueValidator(0), MaxValueValidator(100)],
+                                       help_text="regime regular, a partir de 2027 (em 2026 é 0,9%)")
+    simples_regime_regular = models.BooleanField(default=False, help_text="Simples que optou por pagar IBS/CBS fora do DAS")
+    simples_atividade = models.CharField(max_length=2, default="01", choices=[
+        ("01", "01 - Revenda ou venda de mercadoria (Anexo I)"), ("02", "02 - Demais bens, sem ICMS (Anexo I)"),
+        ("03", "03 - Industrializada na Zona Franca (Anexo II)"), ("04", "04 - Demais bens, Zona Franca (Anexo II)"),
+        ("90", "90 - Operação não tributável")])
+    simples_ibs_aliquota = models.DecimalField(max_digits=6, decimal_places=4, null=True, blank=True,
+                                               validators=[MinValueValidator(0), MaxValueValidator(100)],
+                                               help_text="alíquota efetiva do IBS dentro do DAS")
+    simples_cbs_aliquota = models.DecimalField(max_digits=6, decimal_places=4, null=True, blank=True,
+                                               validators=[MinValueValidator(0), MaxValueValidator(100)],
+                                               help_text="alíquota efetiva da CBS dentro do DAS")
 
     def clean(self):
         from django.core.exceptions import ValidationError

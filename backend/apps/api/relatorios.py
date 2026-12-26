@@ -58,6 +58,13 @@ def periodo(request) -> tuple[date, date]:
     return hoje, hoje
 
 
+def recebimentos_fiado(loja, inicio, fim):
+    """Pagamentos da caderneta no período (dinheiro que entrou de vendas antigas)."""
+    from apps.clientes.models import LancamentoFiado as L
+
+    return L.objects.filter(loja=loja, tipo=L.RECEBIMENTO, status=L.CONFIRMADO, confirmado_em__date__range=(inicio, fim))
+
+
 class Relatorio(APIView):
     permission_classes = [EhGerente]
 
@@ -157,9 +164,14 @@ class FluxoCaixaView(Relatorio):
     def get(self, request):
         loja, inicio, fim = self.base(request)
         pg = Pagamento.objects.filter(Q(pedido__loja=loja) | Q(comanda__loja=loja), status="CONFIRMADO")
+        pg = pg.exclude(forma="FIADO")  # o dinheiro do fiado só entra quando o cliente paga
         entradas = {e["dia"]: e for e in pg.filter(confirmado_em__date__range=(inicio, fim))
                     .annotate(dia=TruncDate("confirmado_em")).values("dia")
                     .annotate(bruto=Sum("valor_centavos"), taxas=Sum("taxa_centavos"))}
+        for r in (recebimentos_fiado(loja, inicio, fim).annotate(dia=TruncDate("confirmado_em")).values("dia")
+                  .annotate(v=Sum("valor_centavos")).order_by()):
+            e = entradas.setdefault(r["dia"], {"bruto": 0, "taxas": 0})
+            e["bruto"] = (e["bruto"] or 0) + r["v"]
         despesas = Despesa.objects.ativos().filter(loja=loja)
         saidas = {d["data_pagamento"]: d["total"] for d in despesas.filter(data_pagamento__range=(inicio, fim))
                   .values("data_pagamento").annotate(total=Sum("valor_centavos"))}
@@ -445,10 +457,16 @@ def faturamento(loja, inicio, fim, operador=None) -> dict:
     c = cancel.aggregate(n=Count("id"), v=Sum("total_centavos"))
     formas = list(pgs.values("forma").annotate(bruto=Sum("valor_centavos"), taxas=Sum("taxa_centavos"), q=Count("id"))
                   .order_by("-bruto"))
-    bruto = sum(f["bruto"] or 0 for f in formas)
+    # "recebido" é dinheiro que entrou: sai a venda fiada, entra o que os clientes pagaram da caderneta
+    rf = recebimentos_fiado(loja, inicio, fim)
+    if operador is not None:
+        rf = rf.filter(usuario=operador)
+    fiado_recebido = rf.aggregate(v=Sum("valor_centavos"))["v"] or 0
+    fiado_vendido = sum(f["bruto"] or 0 for f in formas if f["forma"] == "FIADO")
+    bruto = sum(f["bruto"] or 0 for f in formas) - fiado_vendido + fiado_recebido
     taxas = sum(f["taxas"] or 0 for f in formas)
     por_op = {}
-    for x in pgs.values("recebido_por_id", "recebido_por__first_name", "recebido_por__last_name", "recebido_por__username") \
+    for x in pgs.exclude(forma="FIADO").values("recebido_por_id", "recebido_por__first_name", "recebido_por__last_name", "recebido_por__username") \
             .annotate(bruto=Sum("valor_centavos"), q=Count("id")):
         nome = (f"{x['recebido_por__first_name'] or ''} {x['recebido_por__last_name'] or ''}".strip()
                 or x["recebido_por__username"] or "Online / app / entregador")
@@ -463,6 +481,7 @@ def faturamento(loja, inicio, fim, operador=None) -> dict:
                    "cancelados": c["n"] or 0, "cancelados_centavos": c["v"] or 0},
         "por_forma": [{"forma": f["forma"], "bruto_centavos": f["bruto"] or 0, "taxas_centavos": f["taxas"] or 0,
                        "liquido_centavos": (f["bruto"] or 0) - (f["taxas"] or 0), "quantidade": f["q"]} for f in formas],
+        "fiado": {"vendido_centavos": fiado_vendido, "recebido_centavos": fiado_recebido},
         "recebido": {"bruto_centavos": bruto, "taxas_centavos": taxas, "liquido_centavos": bruto - taxas},
         "por_canal": [{"canal": x["canal"], "pedidos": x["n"], "faturamento_centavos": x["fat"] or 0}
                       for x in pedidos.values("canal").annotate(n=Count("id"), fat=Sum("total_centavos")).order_by("-fat")],

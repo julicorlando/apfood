@@ -281,6 +281,22 @@ def test_login_tema_claro_lembra_usuario_e_mostra_erro(ctx):
     assert d2.usuario.text() == "caixa1"
 
 
+def test_venda_por_quilo_pede_o_peso(ctx, monkeypatch):
+    from apfood_pdv.ui.paginas.venda import PaginaVenda, QInputDialog
+
+    ctx.banco.aplicar_pull("produtos", [{"id": "kg", "nome": "Self-service", "tipo": "VENDA", "ativo": True, "categoria": "c1",
+                                                 "preco_centavos": 6990, "vendido_por_peso": True, "grupos_adicionais": [],
+                                                 "atualizado_em": "2026-01-01T00:00:00Z"}])
+    v = PaginaVenda(ctx)
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (0.0, False))
+    v.adicionar_produto(ctx.banco.obter("produtos", "kg"))
+    assert v.carrinho == []  # cancelou
+    monkeypatch.setattr(QInputDialog, "getDouble", lambda *a, **k: (0.432, True))
+    v.adicionar_produto(ctx.banco.obter("produtos", "kg"))
+    linha = v.carrinho[0]
+    assert linha["item"]["peso_gramas"] == 432 and linha["total"] == 3020 and "0,432 kg" in linha["descricao"]
+
+
 def test_caixa_livre_e_numero_do_balcao(ctx):
     from apfood_pdv.ui.paginas.venda import PaginaVenda
 

@@ -23,7 +23,7 @@ from apfood_core.enums import (
     TipoAtendimento,
 )
 from apfood_core.precos import Cupom as RegraCupom
-from apfood_core.precos import CupomInvalido, calcular_desconto_cupom, preco_sabores
+from apfood_core.precos import CupomInvalido, calcular_desconto_cupom, preco_do_peso, preco_sabores, texto_peso
 from django.db import transaction
 from django.db.models import F, Sum
 from django.utils import timezone
@@ -38,7 +38,7 @@ from apps.realtime import eventos
 from .models import HistoricoStatusPedido, ItemPedido, ItemPedidoAdicional, ItemPedidoSabor, Pagamento, Pedido
 
 S = StatusPedido
-FORMAS_SEM_CAIXA = {FormaPagamento.MARKETPLACE}
+FORMAS_SEM_CAIXA = {FormaPagamento.MARKETPLACE, FormaPagamento.FIADO}
 
 
 # =============================================================================
@@ -58,6 +58,7 @@ class ItemIn:
     sabores: list[str] = field(default_factory=list)  # ids de produtos (inclui o principal)
     adicionais: list[AdicionalIn] = field(default_factory=list)
     observacao: str = ""
+    peso_gramas: int | None = None  # venda por quilo (só no PDV)
 
 
 @dataclass
@@ -94,7 +95,7 @@ class PedidoIn:
 # =============================================================================
 # Montagem dos itens
 # =============================================================================
-def _montar_itens(loja, dados: PedidoIn):
+def _montar_itens(loja, dados: PedidoIn, *, com_balanca: bool = False):
     """Valida e precifica os itens. Retorna (linhas, itens_core)."""
     if not dados.itens:
         raise ErroNegocio("o pedido não tem itens", "itens")
@@ -128,6 +129,13 @@ def _montar_itens(loja, dados: PedidoIn):
         if it.quantidade <= 0:
             raise ErroNegocio("quantidade deve ser positiva", "itens")
         p = produto(it.produto_id)
+        if p.vendido_por_peso:
+            if not com_balanca:  # cardápio online, QR da mesa e totem não têm balança
+                raise ErroNegocio(f"'{p.nome}' é vendido por quilo: peça no balcão", "itens")
+            if not it.peso_gramas or not 0 < it.peso_gramas <= 100_000:
+                raise ErroNegocio(f"informe o peso de '{p.nome}'", "itens")
+        elif it.peso_gramas:
+            raise ErroNegocio(f"'{p.nome}' não é vendido por quilo", "itens")
 
         variacao = None
         if it.variacao_id:
@@ -188,12 +196,16 @@ def _montar_itens(loja, dados: PedidoIn):
         desconto_promo, promo = regra_promo.melhor(
             promos, str(p.id), str(p.categoria_id) if p.categoria_id else None, preco_unit, agora_local, canal)
         preco_unit -= desconto_promo
+        if p.vendido_por_peso:  # até aqui era o preço do quilo
+            preco_unit = preco_do_peso(preco_unit, it.peso_gramas)
+            desconto_promo = preco_do_peso(desconto_promo, it.peso_gramas)
 
         item_core = totais.Item(preco_unit, it.quantidade, escolhidos)
         itens_core.append(item_core)
         linhas.append({
             "promocao": promo.nome[:80] if promo else "", "desconto_promocao": desconto_promo,
             "produto": p, "variacao": variacao, "sabores": sabores, "adicionais": adicionais,
+            "peso": it.peso_gramas if p.vendido_por_peso else None,
             "quantidade": it.quantidade, "preco_unit": preco_unit, "observacao": it.observacao[:255],
             "total_adicionais": item_core.adicionais_por_unidade_centavos, "total": item_core.total_centavos,
             "nome": p.nome if len(sabores) < 2 else " / ".join(f"1/{len(sabores)} {sp.nome}" for sp, _ in sabores),
@@ -256,10 +268,12 @@ def criar_pedido(loja, dados: PedidoIn, usuario=None) -> Pedido:
 
         if not aberta_em(loja.horarios, timezone.localtime()):
             raise ErroNegocio("a loja está fora do horário de funcionamento")
+    if dados.forma_pagamento_prevista == FormaPagamento.FIADO:
+        raise ErroNegocio("o fiado é lançado na hora de receber o pagamento", "forma_pagamento_prevista")
     if dados.comanda is not None and dados.comanda.status != "ABERTA":
         raise ErroNegocio("comanda não está aberta")
 
-    linhas, itens_core = _montar_itens(loja, dados)
+    linhas, itens_core = _montar_itens(loja, dados, com_balanca=usuario is not None)
     subtotal = sum(l["total"] for l in linhas)
 
     # --- entrega ---
@@ -349,7 +363,8 @@ def criar_pedido(loja, dados: PedidoIn, usuario=None) -> Pedido:
         p = l["produto"]
         item = ItemPedido.objects.create(
             pedido=pedido, produto=p, nome_produto=l["nome"][:120], variacao=l["variacao"],
-            nome_variacao=l["variacao"].nome if l["variacao"] else "", quantidade=l["quantidade"],
+            nome_variacao=l["variacao"].nome if l["variacao"] else texto_peso(l["peso"]) if l["peso"] else "",
+            peso_gramas=l["peso"], quantidade=l["quantidade"],
             preco_unitario_centavos=l["preco_unit"], total_adicionais_centavos=l["total_adicionais"],
             total_centavos=l["total"], observacao=l["observacao"], setor=p.setor_efetivo,
             promocao=l["promocao"], desconto_promocao_centavos=l["desconto_promocao"],
@@ -572,6 +587,10 @@ def _estornar_pagamentos(pedido, usuario, motivo):
             caixa.registrar_estorno(turno, pg, usuario, motivo)
         pg.status = StatusPagamento.ESTORNADO
         pg.save(update_fields=["status", "atualizado_em"])
+        if pg.forma == FormaPagamento.FIADO:
+            from apps.clientes import fiado
+
+            fiado.cancelar_compra(pg)
     pedido.pagamentos.filter(status=StatusPagamento.PENDENTE).update(status=StatusPagamento.ESTORNADO)
 
 
@@ -589,8 +608,10 @@ def total_pago(*, pedido=None, comanda=None) -> int:
 
 
 def limpar_pendentes(pedido) -> None:
-    """Remove a forma "prevista" e cobranças online abertas — nunca o que o entregador já cobrou."""
-    pedido.pagamentos.filter(status=StatusPagamento.PENDENTE, cobrado_em__isnull=True).delete()
+    """Remove a forma "prevista" e cobranças online abertas — nunca o que o entregador já cobrou nem o Pix
+    de cada pessoa do pedido em grupo (alguém pode estar pagando agora)."""
+    pedido.pagamentos.filter(status=StatusPagamento.PENDENTE, cobrado_em__isnull=True) \
+        .exclude(dados_externos__has_key="grupo").delete()
 
 
 def _taxa_e_previsao(loja, forma, bandeira, valor):
@@ -610,7 +631,7 @@ def _taxa_e_previsao(loja, forma, bandeira, valor):
 def registrar_pagamento(
     *, usuario, forma: FormaPagamento, valor_centavos: int, pedido=None, comanda=None,
     valor_recebido_centavos: int | None = None, bandeira: str = "", referencia_externa: str = "",
-    pago_online: bool = False, id=None, pagador: str = "",
+    pago_online: bool = False, id=None, pagador: str = "", cliente_id=None,
 ) -> Pagamento:
     """Pagamento CONFIRMADO. Entra no caixa do operador (exceto pago online /
     marketplace). Em dinheiro, calcula o troco."""
@@ -637,6 +658,17 @@ def registrar_pagamento(
     restante = total - total_pago(pedido=pedido, comanda=comanda)
     if valor_centavos > restante:
         raise ErroNegocio(f"valor maior que o restante a pagar ({restante} centavos)", "valor_centavos")
+
+    devedor = None
+    if forma == FormaPagamento.FIADO:
+        from apps.clientes import fiado
+        from apps.clientes.models import Cliente
+
+        pago_online = False
+        devedor = (Cliente.objects.filter(pk=cliente_id, loja=loja).first() if cliente_id
+                   else pedido.cliente if pedido is not None else None)
+        devedor = fiado.validar_compra(devedor, loja, valor_centavos)
+        pagador = pagador or devedor.nome
 
     troco = 0
     if forma == FormaPagamento.DINHEIRO:
@@ -665,6 +697,8 @@ def registrar_pagamento(
     )
     if turno is not None:
         caixa.registrar_venda(turno, pg, usuario)
+    if devedor is not None:
+        fiado.lancar_compra(devedor, pg, loja, usuario)
     return pg
 
 
@@ -725,7 +759,8 @@ def importar_pedido_externo(loja, d: dict) -> Pedido:
 
 
 @transaction.atomic
-def cobrar_pix(*, pedido=None, comanda=None, valor_centavos: int | None = None, email: str = "") -> Pagamento:
+def cobrar_pix(*, pedido=None, comanda=None, valor_centavos: int | None = None, email: str = "", pagador: str = "",
+               parte_de_grupo: bool = False) -> Pagamento:
     """Gera cobrança Pix (QR) no gateway da loja. O pagamento fica PENDENTE até
     o webhook confirmar."""
     from django.conf import settings
@@ -758,6 +793,10 @@ def cobrar_pix(*, pedido=None, comanda=None, valor_centavos: int | None = None, 
         raise ErroNegocio(f"falha ao gerar o Pix: {exc}") from exc
     pg.referencia_externa = cobranca["id"]
     pg.dados_externos = {k: cobranca[k] for k in ("qr_code", "qr_code_base64", "ticket_url")}
+    if pagador:
+        pg.dados_externos["pagador"] = pagador[:60]
+    if parte_de_grupo:
+        pg.dados_externos["grupo"] = True
     pg.save(update_fields=["referencia_externa", "dados_externos", "atualizado_em"])
     return pg
 

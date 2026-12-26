@@ -73,6 +73,20 @@ const CAMPOS_LOJA = [
   { nome: "fidelidade_premio_centavos", rotulo: "Prêmio: crédito para o cliente (R$)", tipo: "dinheiro",
     ajuda: "Vira saldo (como o cashback) e é usado como desconto no próximo pedido." },
   { nome: "fidelidade_premio_descricao", rotulo: "Descrição do prêmio", exemplo: "Um X-Burger por nossa conta" },
+  { secao: "Fiado (caderneta)" },
+  { nome: "fiado_ativo", rotulo: "Vender fiado para clientes liberados", tipo: "bool",
+    ajuda: "O gerente libera cada cliente e define o limite em Clientes e entrega → Fiado." },
+  { nome: "fiado_prazo_dias", rotulo: "Prazo para pagar (dias)", tipo: "numero" },
+  { nome: "fiado_bloquear_atraso", rotulo: "Não vender fiado para quem tem conta vencida", tipo: "bool" },
+  { nome: "fiado_cobranca_automatica", rotulo: "Lembrar pelo WhatsApp", tipo: "bool",
+    ajuda: "Manda o extrato com Pix no dia do vencimento e, se atrasar, no máximo uma vez por semana. Precisa do WhatsApp conectado." },
+  { secao: "Cardápio online" },
+  { nome: "sugestoes_ativas", rotulo: "Mostrar “Peça também” no carrinho", tipo: "bool",
+    ajuda: "Sugere o que costuma sair junto, pelos seus pedidos dos últimos 90 dias." },
+  { nome: "pedido_em_grupo", rotulo: "Permitir pedido em grupo", tipo: "bool",
+    ajuda: "Um link em que cada pessoa escolhe o seu e paga a sua parte no Pix." },
+  { nome: "google_avaliacao_url", rotulo: "Link para avaliar no Google", largo: true, max: 300, exemplo: "https://g.page/r/…/review",
+    ajuda: "No Perfil da Empresa no Google: Pedir avaliações → copie o link. Todo cliente recebe o mesmo convite depois do pedido, como o Google exige." },
   { secao: "Agendamento e reservas" },
   { nome: "aceita_agendamento", rotulo: "Aceitar pedidos agendados (encomendas) no cardápio", tipo: "bool",
     ajuda: "O cliente escolhe dia e horário dentro do seu funcionamento — inclusive com a loja fechada agora." },
@@ -144,6 +158,8 @@ export function loja() {
 }
 
 // ---------------------------------------------------------------- fiscal
+const ehSimples = (v) => ["SIMPLES_NACIONAL", "SIMPLES_EXCESSO"].includes(v.regime_tributario);
+
 export function fiscal() {
   return {
     titulo: "Fiscal",
@@ -162,13 +178,33 @@ export function fiscal() {
         { nome: "cnae", rotulo: "CNAE" },
         { nome: "emitir_automaticamente", rotulo: "Emitir automaticamente ao concluir o pedido", tipo: "bool", largo: true },
         { nome: "informacoes_complementares", rotulo: "Informações complementares (rodapé da nota)", tipo: "textarea" },
+        { secao: "IBS e CBS (reforma tributária) — preencha com o contador" },
+        { nome: "ibs_cbs_ativo", rotulo: "Informar IBS e CBS nas notas", tipo: "bool", largo: true,
+          ajuda: "Regime normal: obrigatório desde 03/08/2026. Simples Nacional: a partir de 01/03/2027 (os campos começam a sair em 01/01/2027). MEI não informa." },
+        { nome: "ibs_cbs_cclasstrib", rotulo: "cClassTrib padrão", max: 6, ajuda: "200047 = bares e restaurantes. Produtos podem ter outro, no cadastro." },
+        { nome: "ibs_cbs_reducao", rotulo: "Redução do código padrão (%)", tipo: "decimal", passo: "0.01", ajuda: "200047 = 40%." },
+        { nome: "cbs_aliquota", rotulo: "Alíquota da CBS a partir de 2027 (%)", tipo: "decimal", passo: "0.0001",
+          mostrarSe: (v) => v.regime_tributario === "NORMAL" || v.simples_regime_regular, ajuda: "Em 2026 o sistema usa 0,9%." },
+        { nome: "simples_regime_regular", rotulo: "Simples que paga IBS/CBS fora do DAS (regime regular)", tipo: "bool", mostrarSe: ehSimples },
+        { nome: "simples_atividade", rotulo: "Atividade no Simples", tipo: "select", obrigatorio: true, mostrarSe: ehSimples,
+          opcoes: [["01", "01 - Revenda ou venda de mercadoria (Anexo I)"], ["02", "02 - Demais bens, sem ICMS (Anexo I)"],
+            ["03", "03 - Industrializada na Zona Franca (Anexo II)"], ["04", "04 - Demais bens, Zona Franca (Anexo II)"],
+            ["90", "90 - Operação não tributável"]].map(([valor, rot]) => ({ valor, rotulo: rot })) },
+        { nome: "simples_ibs_aliquota", rotulo: "Alíquota efetiva do IBS no Simples (%)", tipo: "decimal", passo: "0.0001",
+          mostrarSe: (v) => v.regime_tributario === "SIMPLES_NACIONAL" && !v.simples_regime_regular, ajuda: "Muda com o faturamento dos últimos 12 meses: atualize quando mudar de faixa." },
+        { nome: "simples_cbs_aliquota", rotulo: "Alíquota efetiva da CBS no Simples (%)", tipo: "decimal", passo: "0.0001",
+          mostrarSe: (v) => ehSimples(v) && !v.simples_regime_regular },
       ], cfg);
       const salvar = botaoAcao("Salvar", async () => {
-        try { await put("/api/fiscal/configuracao/", f.ler()); aviso("Configuração fiscal salva.", "ok"); }
+        try { mostrarPendencias(await put("/api/fiscal/configuracao/", f.ler())); aviso("Configuração fiscal salva.", "ok"); }
         catch (e) { if (e instanceof ErroApi && e.status === 400) f.mostrarErros(e.dados); else throw e; }
       }, "botao botao-primario");
       const emissorAtivo = emissores.find((i) => i.ativo);
-      trocar(raiz, 
+      const pend = h("div");
+      const mostrarPendencias = (c) => trocar(pend, c.ibs_cbs_pendencias?.length ? h("div", { class: "alerta alerta-erro", style: { marginBottom: "16px" } },
+        `IBS/CBS incompleto: ${c.ibs_cbs_pendencias.join("; ")}. Enquanto faltar, a nota sai sem esses campos.`) : null);
+      mostrarPendencias(cfg);
+      trocar(raiz, pend,
         h("div", { class: `alerta ${emissorAtivo ? "alerta-ok" : "alerta-aviso"}`, style: { marginBottom: "16px" } },
           emissorAtivo ? `Emissor configurado: ${emissorAtivo.provedor}.`
             : "Nenhum emissor fiscal ativo: as vendas saem com comprovante NÃO fiscal. Para emitir NFC-e, cadastre o Focus NFe em Integrações (o certificado A1 e o CSC ficam no painel do Focus NFe).",
@@ -485,6 +521,19 @@ function cartaoTotem(l) {
       + "paga no caixa (ou no Pix) e recebe a senha. O pedido cai direto na cozinha."), area);
 }
 
+
+// Resumo do dia: prévia e envio de teste
+function cartaoResumo() {
+  const area = h("div");
+  const pre = (t) => h("pre", { style: { whiteSpace: "pre-wrap", font: "inherit", margin: "10px 0" } }, t);
+  get("/api/resumo-diario/").then((r) => trocar(area, pre(r.texto),
+    h("div", { class: "acoes" }, botaoAcao("Enviar agora (teste)", async () => {
+      const x = await post("/api/resumo-diario/");
+      aviso(x.whatsapp.length ? `Resumo enviado para ${x.whatsapp.length} número(s).`
+        : !x.whatsapp_conectado ? "WhatsApp não conectado: conecte em Configurações → WhatsApp." : "Informe um número em “WhatsApp que recebe” e salve.", x.whatsapp.length ? "ok" : "");
+    })))).catch((e) => trocar(area, h("p", { class: "muted" }, e.mensagem || "Prévia indisponível.")));
+  return h("div", { class: "cartao" }, h("h2", null, "Resumo do dia"), h("p", { class: "muted" }, "Como a mensagem está agora, com as vendas de hoje:"), area);
+}
 
 // Volume do alerta de pedido novo (vale para este navegador/computador)
 function cartaoSom() {

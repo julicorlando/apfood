@@ -75,6 +75,13 @@ class MercadoPagoLojaWebhook(Webhook):
                     pg.refresh_from_db()
             if pg and info["status"] == STATUS_PAGO and str(pg.id) == str(info.get("external_reference")):
                 pedidos_srv.confirmar_pagamento_online(pg, valor_centavos=info["valor_centavos"])
+            elif pg is None and info["status"] == STATUS_PAGO:
+                from apps.clientes import fiado
+                from apps.clientes.models import LancamentoFiado
+
+                conta = LancamentoFiado.objects.filter(loja=loja, referencia_externa=info["id"]).first()
+                if conta and str(conta.id) == str(info.get("external_reference")):
+                    fiado.confirmar_pix(conta, valor_centavos=info["valor_centavos"])
             wh.processado_em = timezone.now()
         except Exception as exc:  # noqa: BLE001
             log.exception("webhook MP loja %s", loja_id)

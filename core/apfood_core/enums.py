@@ -74,6 +74,7 @@ class FormaPagamento(_Rotulado):
     CARTAO_DEBITO = "CARTAO_DEBITO"
     VOUCHER = "VOUCHER"  # vale-refeição/alimentação
     MARKETPLACE = "MARKETPLACE"  # pago no app do marketplace
+    FIADO = "FIADO"  # caderneta: o cliente paga depois (apps.clientes.fiado)
     OUTRO = "OUTRO"
 
 
@@ -99,6 +100,7 @@ class TipoMovimentacaoCaixa(_Rotulado):
     SUPRIMENTO = "SUPRIMENTO"  # reforço de troco
     SANGRIA = "SANGRIA"  # retirada
     DESPESA = "DESPESA"  # despesa paga com dinheiro do caixa
+    RECEBIMENTO_FIADO = "RECEBIMENTO_FIADO"  # cliente pagou a caderneta
 
 
 class StatusComanda(_Rotulado):
@@ -243,6 +245,7 @@ _ROTULOS: dict[tuple[type, str], str] = {
         (Marketplace.IFOOD, "iFood"),
         (FormaPagamento.MARKETPLACE, "Pago no marketplace"),
         (FormaPagamento.VOUCHER, "Vale-refeição"),
+        (TipoMovimentacaoCaixa.RECEBIMENTO_FIADO, "Recebimento de fiado"),
         (CanalVenda.MARKETPLACE, "Marketplace"),
         (StatusProducao.EM_PREPARO, "Em preparo"),
         (RegraPrecoSabores.MAIOR, "Sabor mais caro"),

@@ -87,3 +87,36 @@ test("promoção programada: mesma regra do servidor", () => {
   delete p.promocao;
   assert.ok(r.desconto_promocao > 0 && r.total < antes);
 });
+
+test("venda por quilo: preço, validação e texto", () => {
+  const i2 = C.indexar({ categorias: [{ id: "k", produtos: [{ id: "self", nome: "Self-service", preco_centavos: 6990, por_peso: true, variacoes: [], grupos: [] }] }] });
+  const item = { produto_id: "self", quantidade: 1, peso_gramas: 432 };
+  assert.equal(C.precificar(i2, item).total, 3020);
+  assert.equal(C.descrever(i2, item).titulo, "Self-service (0,432 kg)");
+  assert.deepEqual(C.validar(i2, item), []);
+  assert.match(C.validar(i2, { produto_id: "self" })[0], /peso/);
+  assert.equal(C.pesoParaGramas("0,432"), 432);
+  assert.equal(C.pesoParaGramas("1.2"), 1200);
+  assert.ok(Number.isNaN(C.pesoParaGramas("abc")) && Number.isNaN(C.pesoParaGramas("0,4321")));
+  assert.equal(C.paraApi(item).peso_gramas, 432);
+});
+
+test("resposta da balança (Toledo e Filizola)", () => {
+  assert.deepEqual(C.pesoDaBalanca("\x0200432\x03"), { gramas: 432 });
+  assert.deepEqual(C.pesoDaBalanca("lixo\x02001250\x03"), { gramas: 1250 });
+  assert.deepEqual(C.pesoDaBalanca("\x0200100\x03\x0200432\x03"), { gramas: 432 });
+  assert.deepEqual(C.pesoDaBalanca("\x02IIIII\x03"), { erro: "instavel" });
+  assert.deepEqual(C.pesoDaBalanca("\x02 1.234\x03"), { gramas: 1234 });
+  assert.equal(C.pesoDaBalanca("\x020043"), null);
+});
+
+test("peça também: pares primeiro, depois os populares de outra categoria", () => {
+  const p = (id, extra) => ({ id, nome: id, preco_centavos: 100, variacoes: [], grupos: [], ...extra });
+  const i3 = C.indexar({ categorias: [
+    { id: "l", produtos: [p("x"), p("y")] }, { id: "b", produtos: [p("coca"), p("agua", { esgotado: true })] },
+    { id: "d", disponivel: false, produtos: [p("pudim")] }, { id: "a", produtos: [p("batata")] }] });
+  const s = { pares: { x: [["batata", 0.6], ["agua", 0.5], ["pudim", 0.4]] }, populares: ["y", "coca", "x"] };
+  assert.deepEqual(C.sugerir(i3, [{ produto_id: "x" }], s, 4).map((q) => q.id), ["batata", "coca"]);
+  assert.deepEqual(C.sugerir(i3, [], s, 4), []);
+  assert.deepEqual(C.sugerir(i3, [{ produto_id: "x" }], undefined, 4), []);
+});

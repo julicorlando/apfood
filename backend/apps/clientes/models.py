@@ -1,10 +1,11 @@
 import re
 
-from apfood_core.enums import TipoZonaEntrega
+from apfood_core.enums import FormaPagamento, TipoZonaEntrega
+from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
-from apps.core.models import DaLoja, ModeloSincronizavel, choices, max_len
+from apps.core.models import DaLoja, ModeloBase, ModeloSincronizavel, choices, max_len
 
 
 def so_digitos(valor: str) -> str:
@@ -27,6 +28,12 @@ class Cliente(DaLoja, ModeloSincronizavel):
                                      editable=False)
     reconquista_enviada_em = models.DateField(null=True, blank=True, editable=False)
     aniversario_enviado_em = models.DateField(null=True, blank=True, editable=False)
+    # Fiado (quem libera e define o limite é o gerente: apps.clientes.fiado)
+    fiado_liberado = models.BooleanField(default=False, editable=False)
+    fiado_limite_centavos = models.PositiveIntegerField(default=0, editable=False)
+    fiado_token = models.CharField(max_length=32, unique=True, null=True, blank=True, editable=False,
+                                   help_text="link do extrato do cliente")
+    fiado_cobrado_em = models.DateField(null=True, blank=True, editable=False)
     consentimento_em = models.DateTimeField(null=True, blank=True)
     anonimizado_em = models.DateTimeField(null=True, blank=True)
 
@@ -161,3 +168,34 @@ class Entregador(DaLoja, ModeloSincronizavel):
 
     def __str__(self):
         return self.nome
+
+
+class LancamentoFiado(DaLoja, ModeloBase):
+    """Caderneta do cliente. Valor sempre POSITIVO: COMPRA aumenta a dívida; RECEBIMENTO e ABATIMENTO diminuem.
+    O saldo e o que está vencido são calculados dos lançamentos CONFIRMADOS (os mais antigos são pagos primeiro)."""
+
+    COMPRA, RECEBIMENTO, ABATIMENTO = "COMPRA", "RECEBIMENTO", "ABATIMENTO"
+    TIPOS = [(COMPRA, "Compra"), (RECEBIMENTO, "Pagamento"), (ABATIMENTO, "Abatimento")]
+    PENDENTE, CONFIRMADO, CANCELADO = "PENDENTE", "CONFIRMADO", "CANCELADO"
+    STATUS = [(PENDENTE, "Aguardando o Pix"), (CONFIRMADO, "Confirmado"), (CANCELADO, "Cancelado")]
+
+    cliente = models.ForeignKey(Cliente, on_delete=models.PROTECT, related_name="fiado")
+    tipo = models.CharField(max_length=12, choices=TIPOS)
+    status = models.CharField(max_length=10, choices=STATUS, default=CONFIRMADO)
+    valor_centavos = models.PositiveIntegerField()
+    vencimento = models.DateField(null=True, blank=True, help_text="só nas compras")
+    pagamento = models.OneToOneField("pedidos.Pagamento", on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name="lancamento_fiado", help_text="a venda paga no fiado")
+    forma = models.CharField(max_length=max_len(FormaPagamento), choices=choices(FormaPagamento), blank=True)
+    turno = models.ForeignKey("caixa.TurnoCaixa", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    observacao = models.CharField(max_length=255, blank=True)
+    referencia_externa = models.CharField(max_length=80, blank=True, db_index=True)
+    dados_externos = models.JSONField(default=dict, blank=True)
+    confirmado_em = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "lancamentos_fiado"
+        ordering = ["criado_em"]
+        indexes = [models.Index(fields=["loja", "cliente", "status"], name="fiado_loja_cliente_idx")]
+        constraints = [models.CheckConstraint(condition=Q(valor_centavos__gt=0), name="fiado_valor_positivo")]

@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from apfood_core.enums import RegraPrecoSabores, TipoProduto, UnidadeMedida
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import models
 from django.db.models import F, Q
 
@@ -121,6 +121,8 @@ class Produto(DaLoja, ModeloSincronizavel):
     codigo = models.CharField(max_length=40, blank=True, help_text="SKU / código de barras")
     gtin = models.CharField("código de barras (GTIN/EAN)", max_length=14, blank=True)
     preco_centavos = models.PositiveIntegerField(default=0, help_text="preço base (sem variação)")
+    vendido_por_peso = models.BooleanField(
+        default=False, help_text="preço por quilo; o peso vem da balança no PDV (não vende online)")
     custo_centavos = models.PositiveIntegerField(
         null=True, blank=True, help_text="custo médio unitário, atualizado pelas compras"
     )
@@ -141,6 +143,13 @@ class Produto(DaLoja, ModeloSincronizavel):
     origem = models.PositiveSmallIntegerField("origem da mercadoria", default=0, help_text="0 = nacional")
     cst_csosn = models.CharField("CST/CSOSN do ICMS", max_length=3, blank=True)
     aliquota_icms = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+
+    # Reforma tributária: vazio = usa o padrão da configuração fiscal da loja
+    ibs_cbs_cclasstrib = models.CharField("cClassTrib do IBS/CBS", max_length=6, blank=True,
+                                          validators=[RegexValidator(r"^\d{6}$", "use os 6 números do código")])
+    ibs_cbs_reducao = models.DecimalField("redução da alíquota do IBS/CBS (%)", max_digits=5, decimal_places=2,
+                                          null=True, blank=True,
+                                          validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("100"))])
 
     # Estoque
     controla_estoque = models.BooleanField(default=False)

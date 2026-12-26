@@ -181,6 +181,8 @@ class ItemPedido(ModeloBase):
     )
     nome_variacao = models.CharField(max_length=40, blank=True, help_text="snapshot")
     quantidade = models.PositiveIntegerField()
+    peso_gramas = models.PositiveIntegerField(
+        null=True, blank=True, help_text="venda por quilo: peso de cada unidade; o preço unitário já é o do peso")
     preco_unitario_centavos = models.PositiveIntegerField(help_text="snapshot")
     total_adicionais_centavos = models.PositiveIntegerField(default=0, help_text="por unidade")
     total_centavos = models.PositiveIntegerField(help_text="(unitário + adicionais) × quantidade")
@@ -410,3 +412,40 @@ class RepasseEntregador(DaLoja, ModeloBase):
         if self.recebido_loja_centavos is None:
             return 0
         return self.recebido_loja_centavos - self.esperado_centavos
+
+
+def gerar_token_grupo() -> str:
+    return secrets.token_urlsafe(16)
+
+
+class PedidoGrupo(DaLoja, ModeloBase):
+    """Pedido em grupo: um link em que cada pessoa escolhe o seu. Quem criou fecha e envia UM pedido;
+    cada um paga a sua parte no Pix (ou todos pagam na entrega)."""
+
+    ABERTO, ENVIADO, CANCELADO = "ABERTO", "ENVIADO", "CANCELADO"
+    STATUS = [(ABERTO, "Escolhendo"), (ENVIADO, "Enviado"), (CANCELADO, "Cancelado")]
+
+    token = models.CharField(max_length=32, unique=True, default=gerar_token_grupo, editable=False)
+    status = models.CharField(max_length=10, choices=STATUS, default=ABERTO)
+    expira_em = models.DateTimeField()
+    pedido = models.OneToOneField(Pedido, on_delete=models.SET_NULL, null=True, blank=True, related_name="grupo")
+
+    class Meta:
+        db_table = "pedidos_grupo"
+        ordering = ["-criado_em"]
+
+
+class ParticipanteGrupo(ModeloBase):
+    grupo = models.ForeignKey(PedidoGrupo, on_delete=models.CASCADE, related_name="participantes")
+    nome = models.CharField(max_length=40)
+    token = models.CharField(max_length=32, unique=True, default=gerar_token_grupo, editable=False,
+                             help_text="identifica a pessoa no aparelho dela")
+    dono = models.BooleanField(default=False)
+    itens = models.JSONField(default=list, blank=True)
+    pronto = models.BooleanField(default=False)
+    total_centavos = models.PositiveIntegerField(default=0, help_text="itens + parte da entrega, ao enviar o pedido")
+    pagamento = models.ForeignKey(Pagamento, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        db_table = "participantes_grupo"
+        ordering = ["criado_em"]

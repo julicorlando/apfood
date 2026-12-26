@@ -55,6 +55,8 @@ class Custos:
             base = self.produto(item.produto_id, fator) if item.produto_id else None
             if base is None:
                 return None
+            if item.peso_gramas:  # custo por kg → custo do peso vendido
+                base = _centavos(Decimal(base) * item.peso_gramas / 1000)
         extra = Decimal(0)
         for a in item.adicionais.all():
             ad = a.adicional

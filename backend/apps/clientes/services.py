@@ -55,7 +55,8 @@ def salvar_cliente_do_pedido(loja, *, nome: str, telefone: str, endereco: dict |
     if len(digitos) < 10:
         return None
     cliente, _ = Cliente.objects.get_or_create(loja=loja, telefone=digitos, defaults={"nome": nome or "Cliente"})
-    if nome and cliente.nome != nome:
+    # quem tem fiado é cadastro conferido pela loja: um pedido com o mesmo telefone não troca o nome
+    if nome and cliente.nome != nome and not cliente.fiado_token:
         cliente.nome = nome
         cliente.save(update_fields=["nome", "atualizado_em"])
     if endereco and endereco.get("logradouro"):
@@ -73,6 +74,15 @@ def salvar_cliente_do_pedido(loja, *, nome: str, telefone: str, endereco: dict |
     return cliente
 
 
+def exigir_sem_divida(cliente) -> None:
+    from apfood_core.dinheiro import formatar
+
+    from .fiado import situacao
+
+    if (saldo := situacao(cliente)["saldo_centavos"]) > 0:
+        raise ErroNegocio(f"{cliente.nome} tem {formatar(saldo)} de fiado em aberto: receba ou abata antes")
+
+
 @transaction.atomic
 def anonimizar(cliente: Cliente) -> Cliente:
     """LGPD: apaga os dados pessoais do cliente e dos pedidos dele.
@@ -88,6 +98,7 @@ def anonimizar(cliente: Cliente) -> Cliente:
 
     if cliente.anonimizado_em:
         return cliente
+    exigir_sem_divida(cliente)
     agora = timezone.now()
     cliente.nome = "Cliente anonimizado"
     # telefone é único por loja: usa um número impossível (começa com 00)
@@ -99,6 +110,7 @@ def anonimizar(cliente: Cliente) -> Cliente:
     cliente.aceita_marketing = False
     cliente.consentimento_em = None
     cliente.saldo_cashback_centavos = 0
+    cliente.fiado_liberado, cliente.fiado_limite_centavos, cliente.fiado_token = False, 0, None
     cliente.anonimizado_em = agora
     cliente.save()
     for e in cliente.enderecos.all():
